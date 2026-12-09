@@ -29,6 +29,13 @@
  * for an action on each of these risks).
  */
 
+require_once __DIR__ . '/digiboard.lib.php';
+
+/**
+ * Library of generic risks Evarisk publishes on GitHub, read when no other address is set up
+ */
+const DIGIBOARD_RISKLIBRARY_GITHUB_DEFAULT_URL = 'https://raw.githubusercontent.com/Evarisk/digiboard/main/library/risk-library.csv';
+
 /**
  * Cotations a model can carry: the lowest value of each level of the standard method of Digirisk
  *
@@ -119,55 +126,143 @@ function digiboard_risklibrary_category_picto(array $categories, int $category):
 }
 
 /**
- * Entities the user reaches, with their name, as Multicompany lists them in its entity selector
+ * Options of the danger categories for a select, each with its picto as the simplified risk list shows them
  *
- * getEntitiesList() of Multicompany loads each entity with all its constants: about ten seconds for a hundred entities.
- * The same list of IDs is asked to its DAO without that loading, and the names are read in one query; an older or newer
- * Multicompany that does not answer so falls back to getEntitiesList().
+ * @param  array<int, array<string, mixed>>        $categories Categories, from digiboard_risklibrary_categories()
+ * @return array<int, array{label: string, data-html: string}> Option, by position of the category
+ */
+function digiboard_risklibrary_category_options(array $categories): array
+{
+    $options = [];
+    foreach ($categories as $position => $category) {
+        $picto = '';
+        if (!empty($category['thumbnail_name'])) {
+            $picto = '<img src="' . dol_buildpath('/digiriskdolibarr/img/categorieDangers/' . $category['thumbnail_name'] . '.png', 1) . '" class="notion-category-option-picto">';
+        }
+        $options[$position] = ['label' => (string) $category['name'], 'data-html' => $picto . dol_escape_htmltag((string) $category['name'])];
+    }
+
+    return $options;
+}
+
+/**
+ * Level of the scale of a cotation, in the words and the colours of the simplified risk list
+ *
+ * @param  int    $cotation Cotation
+ * @return string           Key of the level: low, plan, treat or unacceptable
+ */
+function digiboard_risklibrary_level_key(int $cotation): string
+{
+    return [0 => 'low', 48 => 'plan', 51 => 'treat', 100 => 'unacceptable'][digiboard_risklibrary_cotation_level($cotation)];
+}
+
+/**
+ * Translation keys of the levels of the scale, by key of level
+ *
+ * @return array<string, string> Translation key, by key of level
+ */
+function digiboard_risklibrary_level_labels(): array
+{
+    return ['low' => 'RiskLow', 'plan' => 'RiskToPlan', 'treat' => 'RiskToTreat', 'unacceptable' => 'RiskUnacceptable'];
+}
+
+/**
+ * Cotation as a chip of the colour of its level, the words of the level beside it unless small
+ *
+ * @param  int    $cotation Cotation
+ * @param  bool   $small    Number alone
+ * @param  string $title    Tooltip, the level and the cotation when empty
+ * @param  string $morecss  More classes
+ * @return string           HTML of the chip
+ */
+function digiboard_risklibrary_cotation_pill(int $cotation, bool $small = false, string $title = '', string $morecss = ''): string
+{
+    global $langs;
+
+    $level = digiboard_risklibrary_level_key($cotation);
+    $text  = $langs->transnoentities(digiboard_risklibrary_level_labels()[$level]);
+
+    return '<span class="notion-status-pill status-' . $level . ($small ? ' is-small' : '') . ($morecss ? ' ' . $morecss : '') . '" title="' . dol_escape_htmltag($title ?: $text . ' (' . $cotation . ')') . '">' . ($small ? $cotation : dol_escape_htmltag($text) . ' (' . $cotation . ')') . '</span>';
+}
+
+/**
+ * Entities the user reaches, with their name, as Multicompany lists them in its entity selector
  *
  * @param  DoliDB             $db Database handler
  * @return array<int, string>     Name of the entity, by ID; the current entity alone without Multicompany
  */
 function digiboard_risklibrary_entities(DoliDB $db): array
 {
-    global $conf, $langs, $mc, $mysoc;
+    global $conf, $mysoc;
 
-    $entities = [];
-    if (isModEnabled('multicompany') && is_object($mc)) {
-        dol_include_once('/multicompany/class/dao_multicompany.class.php');
-        $ids = [];
-        if (class_exists('DaoMulticompany')) {
-            $dao = new DaoMulticompany($db);
-            // Logged-in list, active entities only, IDs only: what getEntitiesList(true, false, true) asks, unloaded
-            if ($dao->getEntities(true, false, true, false, true) > 0 && is_array($dao->entities)) {
-                $ids = array_filter(array_map('intval', $dao->entities));
-            }
-        }
-
-        if (!empty($ids)) {
-            $rows  = [];
-            $resql = $db->query('SELECT rowid, label, visible FROM ' . MAIN_DB_PREFIX . 'entity WHERE rowid IN (' . implode(',', $ids) . ')');
-            while ($resql && ($obj = $db->fetch_object($resql))) {
-                $rows[(int) $obj->rowid] = $obj;
-            }
-            // In the order of Multicompany, the templates left out and the hidden entities marked, as it does
-            foreach ($ids as $id) {
-                if (!isset($rows[$id]) || (int) $rows[$id]->visible === 2) {
-                    continue;
-                }
-                $entities[$id] = dol_html_entity_decode((string) $rows[$id]->label, ENT_QUOTES) . (empty($rows[$id]->visible) ? ' (' . $langs->transnoentities('Hidden') . ')' : '');
-            }
-        }
-
-        if (empty($entities)) {
-            $entities = $mc->getEntitiesList(true, false, true);
-        }
-    }
+    // Read without loading the constants of each entity, ten seconds for a hundred entities otherwise (#153)
+    $entities = digiboard_get_entities($db);
     if (empty($entities)) {
         $entities[(int) $conf->entity] = getDolGlobalString('MAIN_INFO_SOCIETE_NOM', $mysoc->name ?? '');
     }
 
     return $entities;
+}
+
+/**
+ * Address of the library Evarisk publishes on GitHub, the one set up or the default one; a link to a file on github.com
+ * is turned into the address of its raw content
+ *
+ * @return string Address of the CSV file
+ */
+function digiboard_risklibrary_github_url(): string
+{
+    $url = trim(getDolGlobalString('DIGIBOARD_RISKLIBRARY_GITHUB_URL'));
+    if ($url === '') {
+        $url = DIGIBOARD_RISKLIBRARY_GITHUB_DEFAULT_URL;
+    }
+
+    return (string) preg_replace('#^https://github\.com/([^/]+)/([^/]+)/blob/(.+)$#', 'https://raw.githubusercontent.com/$1/$2/$3', $url);
+}
+
+/**
+ * Read the library Evarisk publishes on GitHub
+ *
+ * @param  string                                 $url Address of the CSV file, https only
+ * @return array{content: string, error: string}      Content of the file, or the reason it could not be read
+ */
+function digiboard_risklibrary_fetch_remote(string $url): array
+{
+    if (!preg_match('#^https://#i', $url)) {
+        return ['content' => '', 'error' => 'https'];
+    }
+
+    require_once DOL_DOCUMENT_ROOT . '/core/lib/geturl.lib.php';
+    $result = getURLContent($url, 'GET', '', 1, [], ['https'], 0);
+
+    $code = (int) ($result['http_code'] ?? 0);
+    if ($code !== 200) {
+        return ['content' => '', 'error' => $code > 0 ? 'HTTP ' . $code : (string) ($result['curl_error_msg'] ?? 'network')];
+    }
+    $content = (string) ($result['content'] ?? '');
+    if ($content === '' || strlen($content) > 2097152) {
+        return ['content' => '', 'error' => $content === '' ? 'empty' : 'size'];
+    }
+
+    return ['content' => $content, 'error' => ''];
+}
+
+/**
+ * A code free in the library, the one given with a number added when it is taken
+ *
+ * @param  array<int, stdClass> $models Models of the library
+ * @param  string               $ref    Code wanted
+ * @return string                       Code free
+ */
+function digiboard_risklibrary_free_ref(array $models, string $ref): string
+{
+    $taken = array_map(fn ($model) => dol_strtolower($model->ref), $models);
+    $free  = $ref;
+    for ($number = 2; in_array(dol_strtolower($free), $taken, true); $number++) {
+        $free = $ref . '-' . $number;
+    }
+
+    return $free;
 }
 
 /**
