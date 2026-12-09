@@ -185,6 +185,8 @@ if ($permissiontoadd) {
 }
 $buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedImportGithub'), $langs->trans('RiskLibrarySharedImportGithubHelp', digiboard_risklibrary_github_url()), 'fab fa-github', $linkUrl(['action' => 'importGithub']), '', $permissiontoadd ? 1 : 0);
 $buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedNewModel'), '', 'fa fa-plus-circle', $cardUrl . '?action=create', '', $permissiontoadd ? 1 : 0);
+// First of the title, as on the page of the GP/UT library: the way to the other library (#155)
+$buttons = dolGetButtonTitle($langs->trans('ElementLibraryMenu'), '', 'fa fa-sitemap', dol_buildpath('/digiboard/view/elementlibrary.php', 1)) . $buttons;
 print load_fiche_titre($title, $buttons, 'fontawesome_fa-book_fas');
 print '<div class="digiboard-risklibrary-intro">' . $langs->trans('SharedRiskLibraryIntro') . '</div>';
 
