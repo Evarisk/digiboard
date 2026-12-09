@@ -126,7 +126,10 @@ class DigiboardDashboard
             return -1;
         }
 
-        $entities                  = $mc->getEntitiesList(false, false, true);
+        require_once __DIR__ . '/../lib/digiboard.lib.php';
+
+        // Every active entity, read without loading each one with its constants (#153)
+        $entities                  = digiboard_get_entities($this->db, false);
         $sharingEntitiesAndCurrent = array_unique(array_merge([1], $sharingEntities));
         if (empty($entities) || empty($sharingEntitiesAndCurrent)) {
             $this->error = 'ErrorGetSharingEntitiesForModule2';
@@ -145,22 +148,24 @@ class DigiboardDashboard
             // One label per accident column: pushing the list as one item left a header short of 8 cells and a fatal on PHP 8
             array_push($array['labels'], ...['NbPresquAccidents', 'NbAccidents', 'NbAccidentsByEmployees', 'NbAccidentInvestigations', 'WorkStopDays', 'FrequencyIndex', 'FrequencyRate', 'GravityRate']);
 
-            require_once __DIR__ . '/../../digiriskdolibarr/class/accident.class.php';
+            dol_include_once('/digiriskdolibarr/class/accident.class.php');
 
             $accident = new Accident($this->db);
 
             $accident->ismultientitymanaged = 0;
         }
 
-        foreach ($mc->dao->entities as $mcDaoEntity) {
-            if (!isset($mcDaoEntity->MAIN_MODULE_DIGIRISKDOLIBARR)) {
-                unset($entities[$mcDaoEntity->id]);
-            }
-        }
+        // Only the sites where Digirisk is enabled, in one query rather than from the constants of each entity
+        $entities = array_intersect_key($entities, array_flip(digiboard_entities_with_const($this->db, array_keys($entities), 'MAIN_MODULE_DIGIRISKDOLIBARR')));
 
-        require_once __DIR__ . '/../../digiriskdolibarr/class/digiriskdolibarrdocuments/riskassessmentdocument.class.php';
-        require_once __DIR__ . '/../../digiriskdolibarr/class/evaluator.class.php';
-        require_once __DIR__ . '/../../digiriskdolibarr/class/riskanalysis/risk.class.php';
+        dol_include_once('/digiriskdolibarr/class/digiriskdolibarrdocuments/riskassessmentdocument.class.php');
+        dol_include_once('/digiriskdolibarr/class/evaluator.class.php');
+        dol_include_once('/digiriskdolibarr/class/riskanalysis/risk.class.php');
+        dol_include_once('/digiriskdolibarr/class/digiriskelement.class.php');
+
+        // The GP/UT reachable from the root, of every entity at once (ismultientitymanaged = 0): without fkElements,
+        // getRiskByDangerCategoriesAndRiskAssessments() loads this same tree again for each site, 6 s over 113 sites
+        $reachableIds = (new DigiriskElement($this->db))->getReachableDigiriskElementIds();
 
         $riskAssessmentDocument = new RiskAssessmentDocument($this->db);
         $evaluator              = new Evaluator($this->db);
@@ -197,7 +202,10 @@ class DigiboardDashboard
             $arrayDigiRiskStatsList[$entityID]['NbEmployeesInvolved']['value'] = $evaluator->getNbEmployeesInvolved($moreParam)['nbemployeesinvolved'];
             $total['nbEmployees'] += $employees['nbemployees'];
 
-            $moreParam['filterEntity']                = $filterEntity;
+            $moreParam['filterEntity'] = $filterEntity;
+            if (is_array($reachableIds)) {
+                $moreParam['fkElements'] = $reachableIds;
+            }
             $riskByDangerCategoriesAndRiskAssessments = $risk->getRiskByDangerCategoriesAndRiskAssessments($dangerCategories, 'risk', $moreParam);
             if (empty($riskByDangerCategoriesAndRiskAssessments)) {
                 $riskByDangerCategoriesAndRiskAssessments['totalRisks']        = 0;
