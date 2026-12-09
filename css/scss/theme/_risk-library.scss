@@ -293,7 +293,8 @@
   }
 
   /* Risks of the model whose cotation was changed in their GP/UT since */
-  .digiboard-risklibrary-tag-diverging {
+  .digiboard-risklibrary-tag-diverging,
+  .digiboard-risklibrary-tag-modified {
     border-color: $dgb-warning-line;
     background: $dgb-warning-soft;
     color: $dgb-warning-text;
@@ -301,6 +302,16 @@
 
   .notion-status-pill.is-diverging {
     box-shadow: 0 0 0 2px $dgb-surface, 0 0 0 4px $dgb-warning;
+  }
+
+  // A risk whose description or category was changed in its GP/UT: the next change of the model replaces them
+  .digiboard-risklibrary-modified {
+    color: $dgb-warning;
+    font-size: 0.8em;
+  }
+
+  .digiboard-risklibrary-reset {
+    text-decoration: none;
   }
 
   /* ---- List of the models ---- */
