@@ -70,7 +70,7 @@ $applicationFilter = GETPOST('application_filter', 'aZ09');
 $filterEntity      = GETPOSTINT('filter_entity');
 $sortfield         = GETPOST('sortfield', 'aZ09');
 $sortorder         = strtoupper(GETPOST('sortorder', 'aZ09')) === 'DESC' ? 'DESC' : 'ASC';
-$page              = max(0, GETPOSTINT('page'));
+$page              = max(0, GETPOSTISSET('pageplusone') ? GETPOSTINT('pageplusone') - 1 : GETPOSTINT('page'));
 $limit             = GETPOSTINT('limit') > 0 ? GETPOSTINT('limit') : $conf->liste_limit;
 $pageUrl           = $_SERVER['PHP_SELF'];
 $cardUrl           = dol_buildpath('/digiboard/view/risklibrary_card.php', 1);
