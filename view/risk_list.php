@@ -732,6 +732,10 @@ if ($resTotal) {
     $totalRows = (int) $db->fetch_object($resTotal)->total;
     $db->free($resTotal);
 }
+// A page past the end, after a larger limit or a narrower filter, goes back to the first one, as in the lists of Dolibarr (#156)
+if ($page * $limit >= $totalRows) {
+    $page = 0;
+}
 
 // Paginate and Fetch
 $sql .= $orderClause . $db->plimit($limit, $page * $limit);
