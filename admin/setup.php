@@ -32,6 +32,7 @@ if (file_exists('../digiboard.main.inc.php')) {
 
 // Load DigiBoard libraries
 require_once __DIR__ . '/../lib/digiboard.lib.php';
+require_once __DIR__ . '/../lib/digiboard_risklibrary.lib.php';
 
 // Global variables definitions
 global $conf, $db, $langs, $user;
@@ -45,6 +46,24 @@ $action = GETPOST('action', 'alpha');
 // Security check - Protection if external user
 $permissionToRead = $user->hasRight('digiboard', 'adminpage', 'read');
 saturne_check_access($permissionToRead);
+
+/*
+ * Actions
+ */
+
+// Address of the library Evarisk publishes on GitHub, read by the shared risk library (#149); empty for the default one
+if ($action === 'setRiskLibraryGithubUrl' && $user->admin) {
+    $url = trim(GETPOST('DIGIBOARD_RISKLIBRARY_GITHUB_URL', 'alphanohtml'));
+    if ($url !== '' && !preg_match('#^https://#i', $url)) {
+        setEventMessages($langs->trans('ErrorBadUrl', $url), null, 'errors');
+    } elseif (dolibarr_set_const($db, 'DIGIBOARD_RISKLIBRARY_GITHUB_URL', $url, 'chaine', 0, '', $conf->entity) > 0) {
+        setEventMessages($langs->trans('SetupSaved'), null);
+    } else {
+        setEventMessages($db->lasterror(), null, 'errors');
+    }
+    header('Location: ' . $_SERVER['PHP_SELF']);
+    exit;
+}
 
 /*
  * View
@@ -71,6 +90,20 @@ $constArray['digiboard'] = [
     ]
 ];
 require dol_buildpath('/saturne/core/tpl/admin/object/object_const_view.tpl.php');
+
+// Shared risk library: where its « Evarisk library » button reads
+print load_fiche_titre($langs->trans('SharedRiskLibrary'), '', '');
+print '<form method="POST" action="' . $_SERVER['PHP_SELF'] . '">';
+print '<input type="hidden" name="token" value="' . newToken() . '">';
+print '<input type="hidden" name="action" value="setRiskLibraryGithubUrl">';
+print '<table class="noborder centpercent">';
+print '<tr class="liste_titre"><td>' . $langs->trans('Name') . '</td><td>' . $langs->trans('Description') . '</td><td>' . $langs->trans('Value') . '</td></tr>';
+print '<tr class="oddeven"><td>' . $langs->trans('RiskLibrarySharedGithubUrl') . '</td>';
+print '<td>' . $langs->trans('RiskLibrarySharedGithubUrlDescription', DIGIBOARD_RISKLIBRARY_GITHUB_DEFAULT_URL) . '</td>';
+print '<td class="nowraponall"><input type="url" name="DIGIBOARD_RISKLIBRARY_GITHUB_URL" class="minwidth400" value="' . dol_escape_htmltag(getDolGlobalString('DIGIBOARD_RISKLIBRARY_GITHUB_URL')) . '" placeholder="' . dol_escape_htmltag(DIGIBOARD_RISKLIBRARY_GITHUB_DEFAULT_URL) . '"' . ($user->admin ? '' : ' disabled') . '> ';
+print '<input type="submit" class="button small" value="' . dol_escape_htmltag($langs->transnoentities('Save')) . '"' . ($user->admin ? '' : ' disabled') . '></td></tr>';
+print '</table>';
+print '</form>';
 
 // Page end
 print dol_get_fiche_end();

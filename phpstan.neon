@@ -155,14 +155,21 @@ parameters:
         - '#in empty\(\) always exists and is not falsy#'
         - '#in isset\(\) is not nullable#'
         # La bibliotheque de risques partagee (#149) cree et met a jour les risques de
-        # Digirisk et lit les entites par le DAO de Multicompany, que la CI ne recupere
-        # pas : Risk, RiskAssessment et DaoMulticompany y sont introuvables pour
-        # l'analyse. Regle bornee a ces classes et a ce fichier, plutot qu'une entree de
-        # baseline par appel.
+        # Digirisk, module que la CI ne recupere pas : Risk et RiskAssessment y sont
+        # introuvables pour l'analyse. Regle bornee a ces classes et a ce fichier,
+        # plutot qu'une entree de baseline par appel.
         -
-            message: '#\b(Risk|RiskAssessment|DaoMulticompany)\b#'
+            message: '#\b(Risk|RiskAssessment)\b#'
             identifier: class.notFound
             path: lib/digiboard_risklibrary.lib.php
+        # digiboard_get_entities() lit les entites par le DAO de Multi-societe (#153),
+        # module que la CI ne recupere pas : DaoMulticompany y est introuvable pour
+        # l'analyse. Regle bornee a cette classe et a ce fichier.
+        -
+            message: '#\bDaoMulticompany\b#'
+            identifier: class.notFound
+            path: lib/digiboard.lib.php
+
         # Les modeles de GP/UT de la bibliotheque partagee (#155) creent, rattachent et
         # archivent les GP/UT de Digirisk, que la CI ne recupere pas non plus. Meme regle,
         # bornee a leurs deux fichiers.

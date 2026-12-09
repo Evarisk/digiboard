@@ -126,7 +126,10 @@ class DigiboardDashboard
             return -1;
         }
 
-        $entities                  = $mc->getEntitiesList(false, false, true);
+        require_once __DIR__ . '/../lib/digiboard.lib.php';
+
+        // Every active entity, read without loading each one with its constants (#153)
+        $entities                  = digiboard_get_entities($this->db, false);
         $sharingEntitiesAndCurrent = array_unique(array_merge([1], $sharingEntities));
         if (empty($entities) || empty($sharingEntitiesAndCurrent)) {
             $this->error = 'ErrorGetSharingEntitiesForModule2';
@@ -152,11 +155,8 @@ class DigiboardDashboard
             $accident->ismultientitymanaged = 0;
         }
 
-        foreach ($mc->dao->entities as $mcDaoEntity) {
-            if (!isset($mcDaoEntity->MAIN_MODULE_DIGIRISKDOLIBARR)) {
-                unset($entities[$mcDaoEntity->id]);
-            }
-        }
+        // Only the sites where Digirisk is enabled, in one query rather than from the constants of each entity
+        $entities = array_intersect_key($entities, array_flip(digiboard_entities_with_const($this->db, array_keys($entities), 'MAIN_MODULE_DIGIRISKDOLIBARR')));
 
         dol_include_once('/digiriskdolibarr/class/digiriskdolibarrdocuments/riskassessmentdocument.class.php');
         dol_include_once('/digiriskdolibarr/class/evaluator.class.php');

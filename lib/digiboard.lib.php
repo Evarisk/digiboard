@@ -184,3 +184,85 @@ function digiboard_show_remote_instance_selector(array $instances, string $selec
     print '<noscript><input type="submit" class="button small" value="' . $langs->trans('Refresh') . '"></noscript>';
     print '</form>';
 }
+
+/**
+ * Entities of Multicompany with their name, as getEntitiesList() of Multicompany gives them, without loading each one
+ *
+ * getEntitiesList() fetches every entity and, a user being logged in, all its MAIN_* constants: one query per entity,
+ * about ten seconds for a hundred entities (#153). The same IDs are asked to the DAO of Multicompany without that loading
+ * and the names are read in one query; a Multicompany whose DAO answers otherwise falls back to getEntitiesList().
+ *
+ * @param  DoliDB             $db    Database handler
+ * @param  bool               $login True: the entities the user reaches, as the entity selector lists them; false: all
+ * @return array<int, string>        Name of each active entity, by ID, in the order of Multicompany; empty without it
+ */
+function digiboard_get_entities(DoliDB $db, bool $login = true): array
+{
+    global $langs, $mc;
+
+    if (!isModEnabled('multicompany') || !is_object($mc)) {
+        return [];
+    }
+
+    // What getEntitiesList($login, false, true) asks: the active entities, here their IDs only
+    $ids = [];
+    dol_include_once('/multicompany/class/dao_multicompany.class.php');
+    if (class_exists('DaoMulticompany')) {
+        $dao = new DaoMulticompany($db);
+        if ($dao->getEntities($login, false, true, false, true) > 0 && is_array($dao->entities)) {
+            $ids = array_values(array_filter(array_map('intval', $dao->entities)));
+        }
+    }
+
+    $resql = !empty($ids) ? $db->query('SELECT rowid, label, active, visible FROM ' . MAIN_DB_PREFIX . 'entity WHERE rowid IN (' . implode(',', $ids) . ')') : false;
+    if (!$resql) {
+        return $mc->getEntitiesList($login, false, true);
+    }
+    $rows = [];
+    while ($obj = $db->fetch_object($resql)) {
+        $rows[(int) $obj->rowid] = $obj;
+    }
+    $db->free($resql);
+
+    // The templates left out and the hidden entities marked, as getEntitiesList() does
+    $entities = [];
+    foreach ($ids as $id) {
+        if (!isset($rows[$id]) || (int) $rows[$id]->visible === 2) {
+            continue;
+        }
+        $info          = empty($rows[$id]->active) ? ' (' . $langs->transnoentities('Disabled') . ')' : (empty($rows[$id]->visible) ? ' (' . $langs->transnoentities('Hidden') . ')' : '');
+        $entities[$id] = dol_html_entity_decode((string) $rows[$id]->label, ENT_QUOTES | ENT_HTML5) . $info;
+    }
+
+    return $entities;
+}
+
+/**
+ * Entities, among some, that have a constant of their own: whether a module is enabled in each, in one query rather than
+ * from the constants getEntitiesList() of Multicompany loaded entity by entity
+ *
+ * @param  DoliDB     $db        Database handler
+ * @param  array<int> $entityIds Entities to look at
+ * @param  string     $name      Name of the constant, MAIN_MODULE_DIGIRISKDOLIBARR for instance
+ * @return array<int>            Entities having the constant
+ */
+function digiboard_entities_with_const(DoliDB $db, array $entityIds, string $name): array
+{
+    $entityIds = array_filter(array_map('intval', $entityIds));
+    if (empty($entityIds)) {
+        return [];
+    }
+
+    // The name read through decrypt(), as Multicompany and the core read the constants
+    $sql  = 'SELECT DISTINCT entity FROM ' . MAIN_DB_PREFIX . 'const';
+    $sql .= ' WHERE ' . $db->decrypt('name') . " = '" . $db->escape($name) . "'";
+    $sql .= ' AND entity IN (' . implode(',', $entityIds) . ')';
+
+    $found = [];
+    $resql = $db->query($sql);
+    while ($resql && ($obj = $db->fetch_object($resql))) {
+        $found[] = (int) $obj->entity;
+    }
+
+    return $found;
+}
