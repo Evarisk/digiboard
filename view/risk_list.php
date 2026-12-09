@@ -97,7 +97,8 @@ if ($riskType !== 'riskenvironmental') {
 $search    = trim((string) GETPOST('search', 'alphanohtml'));
 $sortfield = GETPOST('sortfield', 'alpha');
 $sortorder = GETPOST('sortorder', 'alpha');
-$page      = GETPOSTINT('page') > 0 ? GETPOSTINT('page') : 0;
+// The page typed in the navigation comes as pageplusone, as in the lists of Dolibarr (#156)
+$page      = max(0, GETPOSTISSET('pageplusone') ? GETPOSTINT('pageplusone') - 1 : GETPOSTINT('page'));
 $limit     = GETPOSTINT('limit') > 0 ? GETPOSTINT('limit') : $conf->liste_limit;
 
 if (empty($sortfield)) {
@@ -857,11 +858,23 @@ print '</form>';
 
 // Standard Dolibarr List Barre (Pagination & Counts)
 $param = '&risk_type=' . urlencode($riskType) . '&cotation_filter=' . urlencode($cotationFilter) . ($filterEntity > 0 ? '&filter_entity=' . $filterEntity : '') . ($elementId > 0 ? '&element_id=' . $elementId : '') . ($categoryId >= 0 ? '&category_id=' . $categoryId : '') . (!empty($search) ? '&search=' . urlencode($search) : '');
+// The limit chosen follows the pages and the sort, as in the lists of Dolibarr (#156)
+$param .= $limit != $conf->liste_limit ? '&limit=' . (int) $limit : '';
 $exportUrl      = $_SERVER['PHP_SELF'] . '?action=export_csv&token=' . newToken() . $param . '&sortfield=' . urlencode($sortfield) . '&sortorder=' . urlencode($sortorder);
 $exportXlsxUrl  = $_SERVER['PHP_SELF'] . '?action=export_xlsx&token=' . newToken() . $param . '&sortfield=' . urlencode($sortfield) . '&sortorder=' . urlencode($sortorder);
 $morehtmlright  = $xlsxExportAvailable ? dolGetButtonTitle($langs->trans('ExportXLSX'), $langs->trans('ExportRiskListXLSXHelp'), 'fa fa-file-excel', $exportXlsxUrl) : '';
 $morehtmlright .= dolGetButtonTitle($langs->trans('ExportCSV'), $langs->trans('ExportRiskListCSVHelp'), 'fa fa-file-csv', $exportUrl);
-print_barre_liste('', $page, $_SERVER['PHP_SELF'], $param, $sortfield, $sortorder, '', count($risks), $totalRows, 'fa-exclamation-triangle', 0, $morehtmlright, '', $limit, 0, 0, 1);
+// The navigation shows when $num passes the limit: the risks left from this page on, one more than the limit at most.
+// The choice of the limit sends the form around the bar, with the filters and the sort (#156)
+print '<form method="GET" action="' . $_SERVER['PHP_SELF'] . '" id="searchFormList">';
+$listInputs = ['risk_type' => $riskType, 'cotation_filter' => $cotationFilter, 'filter_entity' => $filterEntity > 0 ? $filterEntity : '', 'element_id' => $elementId > 0 ? $elementId : '', 'category_id' => $categoryId >= 0 ? $categoryId : '', 'search' => $search, 'sortfield' => $sortfield, 'sortorder' => $sortorder];
+foreach ($listInputs as $name => $value) {
+    if ((string) $value !== '') {
+        print '<input type="hidden" name="' . $name . '" value="' . dol_escape_htmltag((string) $value) . '">';
+    }
+}
+print_barre_liste('', $page, $_SERVER['PHP_SELF'], $param, $sortfield, $sortorder, '', min($totalRows - $page * $limit, $limit + 1), $totalRows, 'fa-exclamation-triangle', 0, $morehtmlright, '', $limit, 0, 0, 1);
+print '</form>';
 
 // Notion Table
 print '<div class="notion-table-card">';
