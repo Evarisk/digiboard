@@ -33,6 +33,8 @@ if (file_exists(__DIR__ . '/../digiboard.main.inc.php')) {
 // Global variables definitions
 global $conf, $db, $hookmanager, $langs, $mc, $moduleName, $mysoc, $user;
 
+require_once __DIR__ . '/../lib/digiboard.lib.php';
+
 // Load translation files required by the page
 saturne_load_langs(['digiboard@digiboard', 'projects']);
 
@@ -132,11 +134,8 @@ $getRiskLevel = function ($cotation) use ($cotationLevelMax) {
     return 'unacceptable';
 };
 
-// Retrieve accessible entities (establishments)
-$entities = [];
-if (isModEnabled('multicompany') && is_object($mc)) {
-    $entities = $mc->getEntitiesList(true, false, true);
-}
+// Retrieve accessible entities (establishments), those of the entity selector of Multicompany
+$entities = digiboard_get_entities($db);
 if (empty($entities)) {
     $entityName = !empty($conf->global->MAIN_INFO_SOCIETE_NOM) ? $conf->global->MAIN_INFO_SOCIETE_NOM : (!empty($mysoc->name) ? $mysoc->name : 'Société');
     $entities[(int) $conf->entity] = $entityName;
@@ -926,7 +925,9 @@ if (empty($risks)) {
 
         // Column 3: Description
         print '<td class="notion-col-description">';
-        print '<div class="notion-description">' . dol_escape_htmltag($r->description) . '</div>';
+        // A description written on several lines keeps its line breaks: without $keepn, dol_escape_htmltag() turns
+        // them into a literal "\n"
+        print '<div class="notion-description">' . dol_nl2br(dol_escape_htmltag($r->description, 0, 1)) . '</div>';
         if (!empty($catName)) {
             print '<div class="notion-description-category">' . dol_escape_htmltag($catName) . '</div>';
         }
@@ -993,8 +994,9 @@ if (empty($risks)) {
             }
             print '</div>';
             if (!empty($r->ra_comment)) {
-                print '<div class="notion-assessment-comment" title="' . dol_escape_htmltag($r->ra_comment) . '">';
-                print '&laquo; ' . dol_trunc(dol_escape_htmltag($r->ra_comment), 60) . ' &raquo;';
+                // Cut before escaping, so the cut never falls inside an HTML entity; the line breaks stay in the tooltip
+                print '<div class="notion-assessment-comment" title="' . dol_escape_htmltag($r->ra_comment, 0, 1) . '">';
+                print '&laquo; ' . dol_escape_htmltag(dol_trunc($r->ra_comment, 60), 0, 1) . ' &raquo;';
                 print '</div>';
             }
         }
