@@ -33,6 +33,8 @@ if (file_exists(__DIR__ . '/../digiboard.main.inc.php')) {
 // Global variables definitions
 global $conf, $db, $hookmanager, $langs, $mc, $moduleName, $mysoc, $user;
 
+require_once __DIR__ . '/../lib/digiboard.lib.php';
+
 // Load translation files required by the page
 saturne_load_langs(['digiboard@digiboard', 'projects']);
 
@@ -132,11 +134,8 @@ $getRiskLevel = function ($cotation) use ($cotationLevelMax) {
     return 'unacceptable';
 };
 
-// Retrieve accessible entities (establishments)
-$entities = [];
-if (isModEnabled('multicompany') && is_object($mc)) {
-    $entities = $mc->getEntitiesList(true, false, true);
-}
+// Retrieve accessible entities (establishments), those of the entity selector of Multicompany
+$entities = digiboard_get_entities($db);
 if (empty($entities)) {
     $entityName = !empty($conf->global->MAIN_INFO_SOCIETE_NOM) ? $conf->global->MAIN_INFO_SOCIETE_NOM : (!empty($mysoc->name) ? $mysoc->name : 'Société');
     $entities[(int) $conf->entity] = $entityName;
