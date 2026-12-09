@@ -501,7 +501,7 @@ if ($action === 'assign' && isset($models[$modelId])) {
     $model      = $models[$modelId];
     $modelLinks = $links[$modelId] ?? [];
     $excluded   = array_diff_key($linkedElements, array_filter($linkedElements, static fn ($id) => $id === $modelId)) + $sourceElements;
-    $candidates = digiboard_elementlibrary_candidates($db, $model, array_keys($entities), $excluded);
+    $candidates = digiboard_elementlibrary_candidates($db, $model, $models, array_keys($entities), $excluded);
     $riskLinks  = digiboard_risklibrary_fetch_links($db);
     $proposals  = 0;
 
@@ -530,7 +530,8 @@ if ($action === 'assign' && isset($models[$modelId])) {
         $link             = $modelLinks[$entity] ?? null;
         $isLinked         = $link && $link->applied && $link->ref !== '' && $link->status === DigiriskElement::STATUS_VALIDATED;
         $entityCandidates = $candidates[$entity] ?? [];
-        $proposal         = !$isLinked && !empty($entityCandidates) ? 'bind:' . array_key_first($entityCandidates) : '';
+        $best             = array_key_first($entityCandidates);
+        $proposal         = !$isLinked && $best !== null && $entityCandidates[$best]['sure'] ? 'bind:' . $best : '';
         $proposals       += $proposal !== '' ? 1 : 0;
         $search           = dol_strtolower((string) $entityName . ' ' . ($link->ref ?? '') . ' ' . ($link->label ?? ''));
 
@@ -549,9 +550,10 @@ if ($action === 'assign' && isset($models[$modelId])) {
             print ' <span class="notion-empty-text">' . $langs->trans('ElementLibraryLinkedRisks', $libraryRisks, count($model->risks)) . '</span>';
         } elseif ($link && $link->ref !== '') {
             print '<span class="notion-empty-text">' . $langs->trans('ElementLibraryWithdrawnCurrent', dol_escape_htmltag($link->ref)) . '</span>';
-        } elseif (!empty($entityCandidates)) {
-            $best = array_key_first($entityCandidates);
+        } elseif ($proposal !== '') {
             print '<span class="notion-empty-text"><i class="fas fa-lightbulb pictofixedwidth"></i>' . $langs->trans('ElementLibraryProposed', dol_escape_htmltag($entityElements[$best]->ref ?? '')) . '</span>';
+        } elseif (!empty($entityCandidates)) {
+            print '<span class="notion-empty-text"><i class="fas fa-question-circle pictofixedwidth"></i>' . $langs->trans('ElementLibraryToChoose', count($entityCandidates)) . '</span>';
         } else {
             print '<span class="notion-empty-text">-</span>';
         }

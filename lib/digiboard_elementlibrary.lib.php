@@ -257,47 +257,111 @@ function digiboard_elementlibrary_delete(DoliDB $db, int $modelId): int
 
 /**
  * GP/UT of the entities that look like the model, to bind instead of creating a new one: those that imported the shared
- * risks of the GP/UT the model came from (strongest first), then those of the same type and label
+ * risks of the GP/UT the model came from, then those of the same type and label
  *
- * @param  DoliDB          $db        Database handler
- * @param  stdClass        $model     GP/UT model
- * @param  array<int>      $entityIds Entities
- * @param  array<int, int> $linked    GP/UT left out (linked to another model, or a model source), by ID
- * @return array<int, array<int, array{reason: string, count: int}>> Candidates, by entity then GP/UT ID, best first
+ * The models compete for the GP/UT of a site: a site UT often imports the risks of its own generic UT and the « common
+ * risks » of the head office, shared with every UT of the site. A GP/UT is a candidate of the model it matches best only:
+ * same label first, then being the only GP/UT of its entity the model's risks were shared with, then the larger share
+ * of the model's risks. It is proposed by default (sure) when it also has the label of the model or is that only GP/UT;
+ * the others are listed, for the user to choose.
+ *
+ * @param  DoliDB               $db        Database handler
+ * @param  stdClass             $model     GP/UT model
+ * @param  array<int, stdClass> $models    All the GP/UT models, by ID
+ * @param  array<int>           $entityIds Entities
+ * @param  array<int, int>      $linked    GP/UT left out (linked to another model, or a model source), by ID
+ * @return array<int, array<int, array{reason: string, count: int, sure: bool}>> Candidates, by entity then GP/UT ID, sure ones first
  */
-function digiboard_elementlibrary_candidates(DoliDB $db, stdClass $model, array $entityIds, array $linked): array
+function digiboard_elementlibrary_candidates(DoliDB $db, stdClass $model, array $models, array $entityIds, array $linked): array
 {
     $candidates = [];
     if (empty($entityIds)) {
         return $candidates;
     }
     $entityList = implode(',', array_map('intval', $entityIds));
+    $labelKey   = static fn (string $label): string => dol_strtolower(trim($label));
 
-    if ($model->fk_source_element > 0) {
-        $sql  = 'SELECT t.rowid, t.entity, COUNT(*) AS nb FROM ' . MAIN_DB_PREFIX . 'element_element ee';
-        $sql .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_risk r ON r.rowid = ee.fk_source AND r.fk_element = ' . (int) $model->fk_source_element;
+    // The models of the same type, by the GP/UT they came from and by label
+    $sources  = [];
+    $byLabel  = [];
+    foreach ($models as $other) {
+        if ($other->element_type !== $model->element_type) {
+            continue;
+        }
+        if ($other->fk_source_element > 0) {
+            $sources[(int) $other->fk_source_element] = $other;
+        }
+        $byLabel[$labelKey((string) $other->label)][] = (int) $other->rowid;
+    }
+
+    $source = (int) $model->fk_source_element;
+    if ($source > 0 && isset($sources[$source])) {
+        // Every GP/UT of the entities that imported the risks of a model's GP/UT, with how many, from which
+        $sql  = 'SELECT r.fk_element AS source, t.rowid, t.entity, t.label, COUNT(*) AS nb FROM ' . MAIN_DB_PREFIX . 'element_element ee';
+        $sql .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_risk r ON r.rowid = ee.fk_source AND r.fk_element IN (' . implode(',', array_keys($sources)) . ')';
         $sql .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement t ON t.rowid = ee.fk_target';
         $sql .= " WHERE ee.sourcetype = 'digiriskdolibarr_risk' AND ee.targettype = 'digiriskdolibarr_digiriskelement'";
         $sql .= ' AND t.status = 1 AND t.entity IN (' . $entityList . ") AND t.element_type = '" . $db->escape($model->element_type) . "'";
-        $sql .= ' GROUP BY t.rowid, t.entity ORDER BY nb DESC, t.rowid ASC';
-        $resql = $db->query($sql);
+        $sql .= ' GROUP BY r.fk_element, t.rowid, t.entity, t.label';
+        $shares  = [];
+        $targets = [];
+        $spread  = [];
+        $resql   = $db->query($sql);
         while ($resql && ($obj = $db->fetch_object($resql))) {
-            if (!isset($linked[(int) $obj->rowid])) {
-                $candidates[(int) $obj->entity][(int) $obj->rowid] = ['reason' => 'shared', 'count' => (int) $obj->nb];
+            $shares[(int) $obj->rowid][(int) $obj->source]  = (int) $obj->nb;
+            $targets[(int) $obj->rowid]                      = ['entity' => (int) $obj->entity, 'label' => $labelKey((string) $obj->label)];
+            $spread[(int) $obj->source][(int) $obj->entity] = ($spread[(int) $obj->source][(int) $obj->entity] ?? 0) + 1;
+        }
+
+        // How well a model matches a GP/UT: same label, only GP/UT of its entity the model's risks went to, share of them
+        $score = static function (stdClass $candidateModel, int $target) use ($shares, $targets, $spread, $labelKey): array {
+            $from = (int) $candidateModel->fk_source_element;
+
+            return [
+                (int) ($targets[$target]['label'] === $labelKey((string) $candidateModel->label)),
+                (int) (($spread[$from][$targets[$target]['entity']] ?? 0) === 1),
+                min(1, ($shares[$target][$from] ?? 0) / max(1, count($candidateModel->risks))),
+            ];
+        };
+
+        foreach ($shares as $target => $bySource) {
+            if (!isset($bySource[$source]) || isset($linked[$target])) {
+                continue;
             }
+            $own  = $score($model, $target);
+            $tied = false;
+            // Models of the same label as the GP/UT compete too, even when it did not import their risks
+            $rivals = array_merge(array_map(static fn ($id) => $sources[$id], array_keys($bySource)), array_map(static fn ($id) => $models[$id], $byLabel[$targets[$target]['label']] ?? []));
+            foreach ($rivals as $rival) {
+                if ((int) $rival->rowid === (int) $model->rowid) {
+                    continue;
+                }
+                $theirs = $score($rival, $target);
+                if ($theirs > $own) {
+                    continue 2;
+                }
+                $tied = $tied || $theirs == $own;
+            }
+            $candidates[$targets[$target]['entity']][$target] = ['reason' => 'shared', 'count' => $bySource[$source], 'sure' => !$tied && ($own[0] === 1 || $own[1] === 1)];
         }
     }
 
     $sql  = 'SELECT rowid, entity FROM ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement';
     $sql .= ' WHERE status = 1 AND entity IN (' . $entityList . ") AND element_type = '" . $db->escape($model->element_type) . "'";
-    $sql .= " AND LOWER(TRIM(label)) = '" . $db->escape(dol_strtolower(trim($model->label))) . "'";
-    $sql .= $model->fk_source_element > 0 ? ' AND rowid <> ' . (int) $model->fk_source_element : '';
+    $sql .= " AND LOWER(TRIM(label)) = '" . $db->escape($labelKey((string) $model->label)) . "'";
+    $sql .= $source > 0 ? ' AND rowid <> ' . $source : '';
     $resql = $db->query($sql);
     while ($resql && ($obj = $db->fetch_object($resql))) {
         if (!isset($linked[(int) $obj->rowid]) && !isset($candidates[(int) $obj->entity][(int) $obj->rowid])) {
-            $candidates[(int) $obj->entity][(int) $obj->rowid] = ['reason' => 'label', 'count' => 0];
+            $candidates[(int) $obj->entity][(int) $obj->rowid] = ['reason' => 'label', 'count' => 0, 'sure' => true];
         }
     }
+
+    // Sure ones first, then the GP/UT that imported the most risks of the model
+    foreach ($candidates as &$entityCandidates) {
+        uksort($entityCandidates, static fn (int $a, int $b): int => [(int) !$entityCandidates[$a]['sure'], -$entityCandidates[$a]['count'], $a] <=> [(int) !$entityCandidates[$b]['sure'], -$entityCandidates[$b]['count'], $b]);
+    }
+    unset($entityCandidates);
 
     return $candidates;
 }

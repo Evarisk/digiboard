@@ -361,3 +361,4 @@ ElementLibraryUnshared           = %s shared risk import(s) withdrawn, replaced 
 ElementLibraryBindNotFound       = The GP/UT %s is not an active GP/UT of the entity, of the same type as the model
 ElementLibraryApplyTitle         = Application of the model %s
 ElementLibraryClose              = Close
+ElementLibraryToChoose           = %s possible GP/UT, to choose: they imported its risks, but nothing points to the right one (other label, several in the entity)
