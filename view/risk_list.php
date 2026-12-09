@@ -926,7 +926,9 @@ if (empty($risks)) {
 
         // Column 3: Description
         print '<td class="notion-col-description">';
-        print '<div class="notion-description">' . dol_escape_htmltag($r->description) . '</div>';
+        // A description written on several lines keeps its line breaks: without $keepn, dol_escape_htmltag() turns
+        // them into a literal "\n"
+        print '<div class="notion-description">' . dol_nl2br(dol_escape_htmltag($r->description, 0, 1)) . '</div>';
         if (!empty($catName)) {
             print '<div class="notion-description-category">' . dol_escape_htmltag($catName) . '</div>';
         }
@@ -993,8 +995,9 @@ if (empty($risks)) {
             }
             print '</div>';
             if (!empty($r->ra_comment)) {
-                print '<div class="notion-assessment-comment" title="' . dol_escape_htmltag($r->ra_comment) . '">';
-                print '&laquo; ' . dol_trunc(dol_escape_htmltag($r->ra_comment), 60) . ' &raquo;';
+                // Cut before escaping, so the cut never falls inside an HTML entity; the line breaks stay in the tooltip
+                print '<div class="notion-assessment-comment" title="' . dol_escape_htmltag($r->ra_comment, 0, 1) . '">';
+                print '&laquo; ' . dol_escape_htmltag(dol_trunc($r->ra_comment, 60), 0, 1) . ' &raquo;';
                 print '</div>';
             }
         }
