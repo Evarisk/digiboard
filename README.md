@@ -3,7 +3,7 @@
 ## Informations
 
 - Numéro du module : 436320
-- Dernière mise à jour : 20/11/2026
+- Dernière mise à jour : 09/12/2026
 - Éditeur : [Evarisk](https://evarisk.com)
 - Thème : Eldy Menu
 - Licence : GPLv3
@@ -11,10 +11,10 @@
 
 ### Version
 
-- Version : 23.3.1
+- Version : 23.3.2
 - PHP : 7.4.33
 - Compatibilité : Dolibarr 23.0.0 - 24.0.0
-- Saturne Framework : 23.8.0
+- Saturne Framework : 23.13.0
 
 ## Liens
 
