@@ -361,3 +361,5 @@ ElementLibraryBoundCount         = %s rattaché(s)
 ElementLibraryApplied            = %s GP/UT créé(s) ou restauré(s), %s rattaché(s), %s retiré(s)
 ElementLibraryUnshared           = %s import(s) de risque partagé retiré(s), remplacé(s) par la copie de la bibliothèque
 ElementLibraryBindNotFound       = Le GP/UT %s n'est pas un GP/UT actif de l'entité, du même type que le modèle
+ElementLibraryApplyTitle         = Application du modèle %s
+ElementLibraryClose              = Fermer

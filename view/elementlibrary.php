@@ -257,12 +257,9 @@ if ($action === 'saveApplication' && $permissiontoadd && isset($models[$modelId]
 
 saturne_header(0, '', $title, $helpUrl);
 
-// Cotation as a chip of the colour of its level, as the risk library paints it
-$levelKeys    = [0 => 'low', 48 => 'plan', 51 => 'treat', 100 => 'unacceptable'];
-$cotationPill = static function (int $cotation) use ($levelKeys): string {
-    return '<span class="notion-status-pill status-' . $levelKeys[digiboard_risklibrary_cotation_level($cotation)] . ' is-small">' . $cotation . '</span>';
-};
-$typeIcon = static function (string $type) use ($langs, $typeLabels): string {
+// A risk model opens on its card in the shared risk library
+$riskCardUrl = dol_buildpath('/digiboard/view/risklibrary_card.php', 1);
+$typeIcon    =static function (string $type) use ($langs, $typeLabels): string {
     $isGroupment = $type === 'groupment';
 
     return '<i class="fas ' . ($isGroupment ? 'fa-folder digiboard-risklibrary-icon-groupment' : 'fa-sitemap digiboard-risklibrary-icon-workunit') . '" title="' . dol_escape_htmltag($langs->transnoentities($typeLabels[$type] ?? 'WorkUnit')) . '"></i>';
@@ -293,7 +290,7 @@ foreach (['workunit' => 'ElementLibraryWorkunits', 'groupment' => 'ElementLibrar
 print '</div>';
 
 // Search on the left, import from a groupment on the right
-print '<div class="notion-filter-card digiboard-risklibrary-toolbar">';
+print '<div class="notion-filter-card digiboard-elementlibrary-toolbar">';
 print '<form method="GET" action="' . $pageUrl . '" class="notion-search-group">';
 if ($typeFilter !== 'all') {
     print '<input type="hidden" name="type_filter" value="' . $typeFilter . '">';
@@ -305,7 +302,7 @@ if (!empty($filterParams)) {
 }
 print '</form>';
 if ($permissiontoadd) {
-    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-import">';
+    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-elementlibrary-import">';
     print '<input type="hidden" name="token" value="' . newToken() . '">';
     print '<input type="hidden" name="action" value="importGroupment">';
     print $filterInputs;
@@ -376,7 +373,7 @@ if ((($action === 'create') || ($action === 'edit' && isset($models[$modelId])))
             print digiboard_risklibrary_category_picto($categories, $riskModel->category);
             print ' <span class="notion-badge-ref">' . dol_escape_htmltag($riskModel->ref) . '</span>';
             print ' <span class="digiboard-risklibrary-element-name">' . dol_escape_htmltag($riskModel->label) . '</span></label>';
-            print $cotationPill($riskModel->cotation);
+            print digiboard_risklibrary_cotation_pill((int) $riskModel->cotation, true);
             print '</div>';
         }
         print '</div>';
@@ -463,8 +460,8 @@ foreach ($visibleModels as $model) {
             }
             $riskModel = $riskModels[$riskModelId];
             print '<div class="notion-task-item digiboard-risklibrary-plan-item">';
-            print '<div class="notion-task-check pending">' . $cotationPill($riskModel->cotation) . '</div>';
-            print '<div class="notion-task-content"><span class="notion-task-title">' . dol_escape_htmltag($riskModel->ref . ' - ' . $riskModel->label) . '</span></div>';
+            print '<div class="notion-task-check pending">' . digiboard_risklibrary_cotation_pill((int) $riskModel->cotation, true) . '</div>';
+            print '<div class="notion-task-content"><a class="notion-task-title" href="' . $riskCardUrl . '?id=' . (int) $riskModelId . '">' . dol_escape_htmltag($riskModel->ref . ' - ' . $riskModel->label) . '</a></div>';
             print '</div>';
         }
         print '</div>';
@@ -515,7 +512,7 @@ if ($action === 'assign' && isset($models[$modelId])) {
     print $filterInputs;
 
     print '<div class="digiboard-risklibrary-assign-head">';
-    print '<div class="digiboard-risklibrary-form-title">' . $typeIcon($model->element_type) . ' ' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedApplyTitle', $model->ref . ' - ' . $model->label)) . '</div>';
+    print '<div class="digiboard-risklibrary-form-title">' . $typeIcon($model->element_type) . ' ' . dol_escape_htmltag($langs->transnoentities('ElementLibraryApplyTitle', $model->ref . ' - ' . $model->label)) . '</div>';
     print '<input type="search" class="digiboard-risklibrary-assign-filter" placeholder="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedFilterElements')) . '">';
     print '</div>';
     print '<div class="digiboard-risklibrary-hint">' . $langs->trans('ElementLibraryApplyHelp') . '</div>';
@@ -608,7 +605,7 @@ if ($action === 'assign' && isset($models[$modelId])) {
         print '<button type="button" class="notion-action-btn digiboard-elementlibrary-proposals"><i class="fas fa-lightbulb"></i> ' . $langs->trans('ElementLibraryUseProposals', $proposals) . '</button>';
     }
     print '<span class="digiboard-risklibrary-checked-count" data-label="' . dol_escape_htmltag($langs->transnoentities('ElementLibraryChangedCount', '%s')) . '"></span>';
-    print '<a class="button button-cancel" href="' . $listUrl . '">' . $langs->trans('RiskLibrarySharedClose') . '</a>';
+    print '<a class="button button-cancel" href="' . $listUrl . '">' . $langs->trans('ElementLibraryClose') . '</a>';
     if ($permissiontoadd) {
         print '<input type="submit" class="button button-save" value="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedSaveApplication')) . '">';
     }
