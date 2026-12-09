@@ -223,3 +223,46 @@ RiskXlsxCollectiveProtection     = CPE
 RiskXlsxElementRisks             = Risks of the element
 RiskXlsxCriterion                = Criterion
 RiskXlsxCriterionLevel           = Level
+
+#
+# Shared risk library
+#
+
+SharedRiskLibrary                     = Shared risk library
+SharedRiskLibraryIntro                = Generic risks are managed here once and applied to the groupings and work units of every entity, without Multicompany sharing. Each targeted grouping or unit gets a risk of its own entity, read by the risk list and the DU like any other. A change of the model goes to all its risks: category, description, and a new assessment when the cotation changes.
+RiskLibrarySharedNewModel             = New model
+RiskLibrarySharedCode                 = Code
+RiskLibrarySharedCategory             = Danger category
+RiskLibrarySharedCotation             = Cotation
+RiskLibrarySharedApplication          = Application
+RiskLibrarySharedApplicationCount     = %s groupings/units in %s entities
+RiskLibrarySharedNoModel              = No model: create one or import a library.
+RiskLibrarySharedEditHelp             = On save, the change is applied to every risk created from this model, in every entity.
+RiskLibrarySharedApply                = Apply to groupings and units
+RiskLibrarySharedApplyTitle           = Application of model %s
+RiskLibrarySharedApplyHelp            = Check the groupings and units that carry this risk. A checked one gets a risk of its own entity; unchecked, its risk is archived, and restored if it is checked again.
+RiskLibrarySharedEntityCount          = %s of %s groupings/units
+RiskLibrarySharedNoElement            = No grouping or unit in this entity
+RiskLibrarySharedCheckAll             = Check all in this entity
+RiskLibrarySharedWithdrawn            = withdrawn, risk %s archived
+RiskLibrarySharedRiskMissing          = risk deleted: it will be created again on save
+RiskLibrarySharedSaveApplication      = Save the application
+RiskLibrarySharedApplied              = %s added, %s withdrawn
+RiskLibrarySharedSaved                = Model saved
+RiskLibrarySharedPropagated           = Change applied to %s risks
+RiskLibrarySharedPropagateErrors      = %s risks could not be updated
+RiskLibrarySharedDeleteModel          = Delete the model
+RiskLibrarySharedConfirmDelete        = Delete model %s? The risks already created in the groupings and units stay, but the library will no longer update them.
+RiskLibrarySharedDeleted              = Model deleted
+RiskLibrarySharedCodeUsed             = Code %s is already used
+RiskLibrarySharedImport               = Import a library
+RiskLibrarySharedImportHelp           = CSV file (separator ; or ,) with a header line: ref, label, category, description, cotation. The category is the name of the danger category or its number; the cotation goes from 0 to 100. A known code updates its model, and the change is applied everywhere. The export writes the same format.
+RiskLibrarySharedImportDone           = Import: %s models created, %s updated, %s risks updated
+RiskLibrarySharedImportMissingColumn  = Required column missing: %s
+RiskLibrarySharedImportUnknownCategory = Unknown danger category: %s
+RiskLibrarySharedImportLine           = Line %s:
+RiskLibrarySharedImportNoFile         = No file received
+RiskLibrarySharedExport               = Export the library (CSV)
+RiskLibrarySharedNoDUProject          = Entity %s has no DU project: enable Digirisk in this entity
+RiskLibrarySharedAssessmentCreated    = Reference cotation of the shared library (%s)
+RiskLibrarySharedAssessmentUpdated    = Cotation updated by the shared library (%s)

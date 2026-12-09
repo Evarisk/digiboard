@@ -326,6 +326,21 @@ class modDigiBoard extends DolibarrModules
             'target'   => '',
             'user'     => 0,
         ];
+
+        $this->menu[$r++] = [
+            'fk_menu'  => 'fk_mainmenu=digiboard',
+            'type'     => 'left',
+            'titre'    => '<i class="fas fa-book pictofixedwidth" style="padding-right: 4px;"></i>' . $langs->transnoentities('SharedRiskLibrary'),
+            'mainmenu' => 'digiboard',
+            'leftmenu' => 'digiboardsharedrisklibrary',
+            'url'      => '/digiboard/view/risklibrary.php',
+            'langs'    => 'digiboard@digiboard',
+            'position' => 1000 + $r,
+            'enabled'  => '$conf->digiboard->enabled && $conf->digiriskdolibarr->enabled',
+            'perms'    => '$user->rights->digiboard->read && $user->rights->digiriskdolibarr->risk->read',
+            'target'   => '',
+            'user'     => 0,
+        ];
     }
 
     /**
@@ -348,6 +363,11 @@ class modDigiBoard extends DolibarrModules
         if (versioncompare(explode('.', $saturneVersion), $this->need_saturne_version) < 0) {
             $langs->load('admin'); // activateModuleDependNotSatisfied, not loaded when the Saturne index page runs init()
             $this->error = $langs->trans('activateModuleDependNotSatisfied', $this->name, 'modSaturne >= ' . versiontostring($this->need_saturne_version) . ' (' . ($saturneVersion ?: '-') . ')', $this->name);
+            return -1;
+        }
+
+        // Tables of the shared risk library (#149)
+        if ($this->_load_tables('/digiboard/sql/') <= 0) {
             return -1;
         }
 
