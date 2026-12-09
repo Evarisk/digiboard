@@ -163,3 +163,10 @@ parameters:
             message: '#\b(Risk|RiskAssessment|DaoMulticompany)\b#'
             identifier: class.notFound
             path: lib/digiboard_risklibrary.lib.php
+        # digiboard_get_entities() lit les entites par le DAO de Multi-societe (#153),
+        # module que la CI ne recupere pas : DaoMulticompany y est introuvable pour
+        # l'analyse. Regle bornee a cette classe et a ce fichier.
+        -
+            message: '#\bDaoMulticompany\b#'
+            identifier: class.notFound
+            path: lib/digiboard.lib.php
