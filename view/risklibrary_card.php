@@ -72,7 +72,7 @@ if (!$model && !in_array($action, ['create', 'addModel'], true)) {
     }
     $action = 'create';
 }
-if (in_array($action, ['create', 'addModel', 'edit', 'updateModel', 'cloneModel', 'deleteModel', 'confirm_deleteModel', 'saveApplication'], true) && !$permissiontoadd) {
+if (in_array($action, ['create', 'addModel', 'edit', 'updateModel', 'cloneModel', 'deleteModel', 'confirm_deleteModel', 'saveApplication', 'resetCotation', 'confirm_resetCotation'], true) && !$permissiontoadd) {
     accessforbidden();
 }
 
@@ -107,6 +107,9 @@ if (in_array($action, ['addModel', 'updateModel'], true) && !GETPOST('cancel', '
             setEventMessages($langs->trans('RiskLibrarySharedSaved'), null);
             if ($result['updated'] > 0) {
                 setEventMessages($langs->trans('RiskLibrarySharedPropagated', $result['updated']), null);
+            }
+            if ($result['kept'] > 0) {
+                setEventMessages($langs->trans('RiskLibrarySharedKeptLocal', $result['kept']), null);
             }
             if ($result['errors'] > 0) {
                 setEventMessages($langs->trans('RiskLibrarySharedPropagateErrors', $result['errors']), null, 'warnings');
@@ -147,6 +150,17 @@ if ($action === 'confirm_deleteModel' && $confirm === 'yes' && $model) {
     }
     setEventMessages($db->lasterror(), null, 'errors');
     $action = '';
+}
+
+// Bring the risks reassessed in their GP/UT back to the cotation of the model, their own staying in the history
+if ($action === 'confirm_resetCotation' && $confirm === 'yes' && $model) {
+    $counts = digiboard_risklibrary_reset_cotations($db, $user, $model);
+    setEventMessages($langs->trans('RiskLibrarySharedResetDone', $counts['reset']), null, $counts['errors'] > 0 ? 'warnings' : 'mesgs');
+    if ($counts['errors'] > 0) {
+        setEventMessages($langs->trans('RiskLibrarySharedPropagateErrors', $counts['errors']), null, 'warnings');
+    }
+    header('Location: ' . $cardUrl($model->rowid));
+    exit;
 }
 
 // Application of the model: a GP/UT checked gets its risk and its tasks, a GP/UT unchecked has its risk archived
@@ -289,16 +303,23 @@ if ($model && !$isForm) {
     $links      = digiboard_risklibrary_fetch_links($db);
     $modelLinks = $links[$model->rowid] ?? [];
 
-    // Where the model is applied, and the risks whose cotation was changed since in their GP/UT
+    // Where the model is applied, the risks reassessed since in their GP/UT, which keep their cotation, and those whose
+    // category or description was changed there, which the next change of the model replaces
     $appliedElements = 0;
     $appliedEntities = [];
     $diverging       = 0;
+    $modified        = 0;
     foreach ($modelLinks as $link) {
         if ($link->applied && $link->risk_ref !== '') {
             $appliedElements++;
             $appliedEntities[$link->element_entity] = true;
-            $diverging += $link->cotation !== null && $link->cotation !== $model->cotation ? 1 : 0;
+            $diverging += digiboard_risklibrary_is_reassessed($link, $model) ? 1 : 0;
+            $modified  += digiboard_risklibrary_is_modified($link, $model) ? 1 : 0;
         }
+    }
+
+    if ($action === 'resetCotation' && $diverging > 0) {
+        print $form->formconfirm($cardUrl($model->rowid), $langs->trans('RiskLibrarySharedResetCotation'), $langs->trans('RiskLibrarySharedResetCotationConfirm', $diverging, $model->cotation), 'confirm_resetCotation', '', 'yes', 1);
     }
 
     print '<div class="digiboard-risklibrary-card">';
@@ -322,6 +343,12 @@ if ($model && !$isForm) {
     }
     if ($diverging > 0) {
         print '<span class="notion-tag digiboard-risklibrary-tag-diverging" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedDivergingHelp')) . '"><i class="fas fa-exchange-alt pictofixedwidth"></i> ' . $langs->trans('RiskLibrarySharedDiverging', $diverging) . '</span>';
+    }
+    if ($modified > 0) {
+        print '<span class="notion-tag digiboard-risklibrary-tag-modified" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedModifiedHelp')) . '"><i class="fas fa-pen pictofixedwidth"></i> ' . $langs->trans('RiskLibrarySharedModified', $modified) . '</span>';
+    }
+    if ($diverging > 0 && $permissiontoadd) {
+        print '<a class="notion-action-btn digiboard-risklibrary-reset" href="' . $cardUrl($model->rowid, ['action' => 'resetCotation', 'token' => newToken()]) . '" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedResetCotationHelp')) . '"><i class="fas fa-undo"></i> ' . $langs->trans('RiskLibrarySharedResetCotation') . '</a>';
     }
     print '</div>';
     print '</div>';
@@ -399,8 +426,11 @@ if ($model && !$isForm) {
                 $openUrl = $riskList . '?action=openrisk&open_id=' . $link->fk_risk . '&open_entity=' . (int) $entity . '&token=' . newToken();
                 print '<a href="' . $openUrl . '" class="notion-badge-ref">' . dol_escape_htmltag($link->risk_ref) . '</a>';
                 if ($link->cotation !== null) {
-                    $isDiverging = $link->cotation !== $model->cotation;
+                    $isDiverging = digiboard_risklibrary_is_reassessed($link, $model);
                     print digiboard_risklibrary_cotation_pill($link->cotation, true, $isDiverging ? $langs->transnoentities('RiskLibrarySharedDivergingTitle', $link->cotation, $model->cotation) : '', $isDiverging ? 'is-diverging' : '');
+                }
+                if (digiboard_risklibrary_is_modified($link, $model)) {
+                    print '<i class="fas fa-pen digiboard-risklibrary-modified" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedModifiedTitle')) . '"></i>';
                 }
             } elseif ($applied) {
                 print '<span class="digiboard-risklibrary-missing">' . $langs->trans('RiskLibrarySharedRiskMissing') . '</span>';

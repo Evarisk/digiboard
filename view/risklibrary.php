@@ -154,6 +154,9 @@ if (($action === 'importLibrary' || ($action === 'confirm_importGithub' && $conf
     if ($content !== '') {
         $report = digiboard_risklibrary_import_csv($db, $user, $content, $categories);
         setEventMessages($langs->trans('RiskLibrarySharedImportDone', $report['created'], $report['updated'], $report['risks']), null, empty($report['errors']) ? 'mesgs' : 'warnings');
+        if ($report['kept'] > 0) {
+            setEventMessages($langs->trans('RiskLibrarySharedKeptLocal', $report['kept']), null);
+        }
         if (!empty($report['errors'])) {
             setEventMessages('', $report['errors'], 'errors');
         }

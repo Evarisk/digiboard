@@ -364,7 +364,8 @@ function digiboard_risklibrary_fetch_all(DoliDB $db): array
  *
  * @param  DoliDB                           $db Database handler
  * @return array<int, array<int, stdClass>>     Application (element_entity, fk_risk, applied, risk_ref, risk_status,
- *                                              cotation), by model ID then GP/UT ID; risk_ref is empty when the risk is gone
+ *                                              risk_category, risk_description, cotation), by model ID then GP/UT ID;
+ *                                              risk_ref is empty when the risk is gone
  */
 function digiboard_risklibrary_fetch_links(DoliDB $db): array
 {
@@ -374,7 +375,7 @@ function digiboard_risklibrary_fetch_links(DoliDB $db): array
 
     // The current assessment of a risk is its active one (status 1), the older ones are set back to 0
     $sql  = 'SELECT l.rowid, l.fk_risklibrary, l.element_entity, l.fk_element, l.fk_risk, l.applied, l.date_sync,';
-    $sql .= ' r.ref AS risk_ref, r.status AS risk_status, ra.cotation';
+    $sql .= ' r.ref AS risk_ref, r.status AS risk_status, r.category AS risk_category, r.description AS risk_description, ra.cotation';
     $sql .= ' FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_element l';
     $sql .= ' LEFT JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_risk r ON r.rowid = l.fk_risk';
     $sql .= ' LEFT JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_riskassessment ra ON ra.fk_risk = r.rowid AND ra.status = 1';
@@ -392,13 +393,45 @@ function digiboard_risklibrary_fetch_links(DoliDB $db): array
         $obj->applied        = (int) $obj->applied;
         $obj->risk_ref       = (string) $obj->risk_ref;
         $obj->risk_status    = (int) $obj->risk_status;
+        $obj->risk_category  = $obj->risk_category !== null ? (int) $obj->risk_category : null;
         $obj->cotation       = $obj->cotation !== null ? (int) $obj->cotation : null;
+        // The model keeps one kind of line break, see digiboard_risklibrary_save_and_propagate()
+        $obj->risk_description = str_replace(["\r\n", "\r"], "\n", (string) $obj->risk_description);
 
         $links[(int) $obj->fk_risklibrary][(int) $obj->fk_element] = $obj;
     }
     $db->free($resql);
 
     return $links;
+}
+
+/**
+ * Tell whether the risk of an application had its category or its description changed in its GP/UT since the last
+ * report of the model: the next change of the model replaces them
+ *
+ * @param  stdClass $link  Application, from digiboard_risklibrary_fetch_links()
+ * @param  stdClass $model Model, from digiboard_risklibrary_fetch_all()
+ * @return bool            True when the risk differs from the model
+ */
+function digiboard_risklibrary_is_modified(stdClass $link, stdClass $model): bool
+{
+    if ($link->risk_ref === '' || $link->risk_category === null) {
+        return false;
+    }
+
+    return $link->risk_category !== (int) $model->category || $link->risk_description !== str_replace(["\r\n", "\r"], "\n", (string) $model->description);
+}
+
+/**
+ * Tell whether the risk of an application was reassessed in its GP/UT: its cotation is no longer the one of the model
+ *
+ * @param  stdClass $link  Application, from digiboard_risklibrary_fetch_links()
+ * @param  stdClass $model Model, from digiboard_risklibrary_fetch_all()
+ * @return bool            True when the cotation of the risk differs from the model's
+ */
+function digiboard_risklibrary_is_reassessed(stdClass $link, stdClass $model): bool
+{
+    return $link->risk_ref !== '' && $link->cotation !== null && $link->cotation !== (int) $model->cotation;
 }
 
 /**
@@ -969,18 +1002,22 @@ function digiboard_risklibrary_withdraw(DoliDB $db, User $user, stdClass $link):
 /**
  * Report a change of a model on every risk created from it, in every entity
  *
- * @param  DoliDB   $db           Database handler
- * @param  User     $user         User changing the model
- * @param  stdClass $model        Model, as saved
- * @param  bool     $withCotation The cotation of the model changed: give each risk a new assessment
- * @return array{updated: int, errors: int} Risks updated, risks in error
+ * Category, description and action plan go to every risk. A new cotation goes only to the risks still at the former
+ * cotation of the model: a risk reassessed in its GP/UT keeps its own, the assessment of the real exposure of the GP/UT.
+ *
+ * @param  DoliDB   $db               Database handler
+ * @param  User     $user             User changing the model
+ * @param  stdClass $model            Model, as saved
+ * @param  bool     $withCotation     The cotation of the model changed: give a new assessment to the risks still at the former one
+ * @param  int|null $previousCotation Former cotation of the model, null to give the new one to every risk
+ * @return array{updated: int, errors: int, kept: int} Risks updated, risks in error, risks reassessed on site that kept their cotation
  */
-function digiboard_risklibrary_propagate(DoliDB $db, User $user, stdClass $model, bool $withCotation): array
+function digiboard_risklibrary_propagate(DoliDB $db, User $user, stdClass $model, bool $withCotation, ?int $previousCotation = null): array
 {
     dol_include_once('/digiriskdolibarr/class/riskanalysis/risk.class.php');
     dol_include_once('/digiriskdolibarr/class/riskanalysis/riskassessment.class.php');
 
-    $counts = ['updated' => 0, 'errors' => 0];
+    $counts = ['updated' => 0, 'errors' => 0, 'kept' => 0];
 
     $links = digiboard_risklibrary_fetch_links($db)[(int) $model->rowid] ?? [];
     foreach ($links as $link) {
@@ -993,8 +1030,13 @@ function digiboard_risklibrary_propagate(DoliDB $db, User $user, stdClass $model
             continue;
         }
 
+        $reassess = $withCotation && ($previousCotation === null || $link->cotation === null || $link->cotation === $previousCotation);
+        if ($withCotation && !$reassess) {
+            $counts['kept']++;
+        }
+
         $db->begin();
-        $result = digiboard_risklibrary_sync_risk($db, $user, $model, $risk, $withCotation);
+        $result = digiboard_risklibrary_sync_risk($db, $user, $model, $risk, $reassess);
         if ($result < 0) {
             $db->rollback();
             $counts['errors']++;
@@ -1010,6 +1052,51 @@ function digiboard_risklibrary_propagate(DoliDB $db, User $user, stdClass $model
 }
 
 /**
+ * Bring the risks reassessed in their GP/UT back to the cotation of the model: each gets a new assessment at the
+ * cotation of the model, its own staying in the history
+ *
+ * @param  DoliDB   $db    Database handler
+ * @param  User     $user  User changing the model
+ * @param  stdClass $model Model, from digiboard_risklibrary_fetch_all()
+ * @return array{reset: int, errors: int} Risks brought back, risks in error
+ */
+function digiboard_risklibrary_reset_cotations(DoliDB $db, User $user, stdClass $model): array
+{
+    dol_include_once('/digiriskdolibarr/class/riskanalysis/risk.class.php');
+    dol_include_once('/digiriskdolibarr/class/riskanalysis/riskassessment.class.php');
+
+    $counts = ['reset' => 0, 'errors' => 0];
+
+    $links = digiboard_risklibrary_fetch_links($db)[(int) $model->rowid] ?? [];
+    foreach ($links as $link) {
+        if (!$link->applied || !digiboard_risklibrary_is_reassessed($link, $model)) {
+            continue;
+        }
+
+        $risk = new Risk($db);
+        if ($risk->fetch($link->fk_risk) <= 0 || $risk->status == Risk::STATUS_ARCHIVED) {
+            continue;
+        }
+
+        $db->begin();
+        $result = digiboard_risklibrary_in_entity((int) $risk->entity, function () use ($db, $user, $model, $risk) {
+            return digiboard_risklibrary_assess($db, $user, $model, $risk, 'RiskLibrarySharedAssessmentReset');
+        });
+        if ($result <= 0) {
+            $db->rollback();
+            $counts['errors']++;
+            continue;
+        }
+        $db->query('UPDATE ' . MAIN_DB_PREFIX . "digiboard_risklibrary_element SET date_sync = '" . $db->idate(dol_now()) . "' WHERE rowid = " . (int) $link->rowid);
+        $db->commit();
+
+        $counts['reset']++;
+    }
+
+    return $counts;
+}
+
+/**
  * Save a model with its action plan and report its change on the risks created from it
  *
  * @param  DoliDB             $db           Database handler
@@ -1018,7 +1105,8 @@ function digiboard_risklibrary_propagate(DoliDB $db, User $user, stdClass $model
  * @param  array{ref: string, label: string, category: int, description: string, cotation: int} $values Values of the model
  * @param  array<int, string> $actionLabels New label of each current action, by action ID; empty to remove the action
  * @param  array<string>      $newActions   Labels of the actions to add
- * @return array{id: int, updated: int, errors: int} ID of the model (<= 0 on error), risks updated, risks in error
+ * @return array{id: int, updated: int, errors: int, kept: int} ID of the model (<= 0 on error), risks updated, risks in
+ *                                                                error, risks reassessed on site that kept their cotation
  */
 function digiboard_risklibrary_save_and_propagate(DoliDB $db, User $user, ?stdClass $previous, array $values, array $actionLabels = [], array $newActions = []): array
 {
@@ -1031,14 +1119,14 @@ function digiboard_risklibrary_save_and_propagate(DoliDB $db, User $user, ?stdCl
     $plan    = $modelId > 0 ? digiboard_risklibrary_save_actions($db, $user, $modelId, $previous ? $previous->actions : [], $actionLabels, $newActions) : -1;
     if (!is_array($plan)) {
         $db->rollback();
-        return ['id' => -1, 'updated' => 0, 'errors' => 0];
+        return ['id' => -1, 'updated' => 0, 'errors' => 0, 'kept' => 0];
     }
     $db->commit();
 
     $withCotation = $previous && (int) $values['cotation'] !== (int) $previous->cotation;
     $changed      = $withCotation || $plan['changed'] || ($previous && ((int) $values['category'] !== (int) $previous->category || (string) $values['description'] !== (string) $previous->description));
     if (!$previous || !$changed) {
-        return ['id' => $modelId, 'updated' => 0, 'errors' => 0];
+        return ['id' => $modelId, 'updated' => 0, 'errors' => 0, 'kept' => 0];
     }
 
     // The model as saved, with its action plan and the actions to withdraw from the risks
@@ -1046,7 +1134,7 @@ function digiboard_risklibrary_save_and_propagate(DoliDB $db, User $user, ?stdCl
     $model->actions         = array_diff_key($model->actions, array_flip($plan['removed']));
     $model->removed_actions = $plan['removed'];
 
-    $result = ['id' => $modelId] + digiboard_risklibrary_propagate($db, $user, $model, $withCotation);
+    $result = ['id' => $modelId] + digiboard_risklibrary_propagate($db, $user, $model, $withCotation, (int) $previous->cotation);
 
     // The actions removed go once their tasks are withdrawn everywhere
     if (!empty($plan['removed'])) {
@@ -1143,13 +1231,13 @@ function digiboard_risklibrary_export_csv(array $models, array $categories): str
  * @param  User                             $user       User importing
  * @param  string                           $content    Content of the file
  * @param  array<int, array<string, mixed>> $categories Danger categories
- * @return array{created: int, updated: int, risks: int, errors: array<string>} Models created and updated, risks updated, errors by line
+ * @return array{created: int, updated: int, risks: int, kept: int, errors: array<string>} Models created and updated, risks updated, risks reassessed on site that kept their cotation, errors by line
  */
 function digiboard_risklibrary_import_csv(DoliDB $db, User $user, string $content, array $categories): array
 {
     global $langs;
 
-    $report  = ['created' => 0, 'updated' => 0, 'risks' => 0, 'errors' => []];
+    $report  = ['created' => 0, 'updated' => 0, 'risks' => 0, 'kept' => 0, 'errors' => []];
     $content = preg_replace('/^\xEF\xBB\xBF/', '', $content);
     if (!mb_check_encoding($content, 'UTF-8')) {
         $content = mb_convert_encoding($content, 'UTF-8', 'Windows-1252');
@@ -1252,6 +1340,7 @@ function digiboard_risklibrary_import_csv(DoliDB $db, User $user, string $conten
 
         $report[$previous ? 'updated' : 'created']++;
         $report['risks'] += $result['updated'];
+        $report['kept']  += $result['kept'];
 
         // As saved, its action plan with it: a code met again further down the file compares with this plan
         $models[$result['id']] = (object) array_merge($values, ['rowid' => $result['id'], 'actions' => digiboard_risklibrary_fetch_actions($db)[$result['id']] ?? []]);
