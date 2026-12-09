@@ -154,3 +154,11 @@ parameters:
         - '#in empty\(\) always exists and is always falsy#'
         - '#in empty\(\) always exists and is not falsy#'
         - '#in isset\(\) is not nullable#'
+        # La bibliotheque de risques partagee (#149) cree et met a jour les risques de
+        # Digirisk, que la CI ne recupere pas : Risk et RiskAssessment y sont
+        # introuvables pour l'analyse. Regle bornee a ces deux classes et a ce fichier,
+        # plutot qu'une entree de baseline par appel.
+        -
+            message: '#\b(Risk|RiskAssessment)\b#'
+            identifier: class.notFound
+            path: lib/digiboard_risklibrary.lib.php
