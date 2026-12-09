@@ -146,6 +146,32 @@ function digiboard_risklibrary_category_options(array $categories): array
 }
 
 /**
+ * Script showing the picto of the category chosen in a select of the danger categories, as in its list of choices: the
+ * same select2 settings as the category filter of the simplified risk list
+ *
+ * @param  string $htmlName Name of the select
+ * @return string           HTML of the script
+ */
+function digiboard_risklibrary_category_select_script(string $htmlName): string
+{
+    return '<script nonce="' . getNonce() . '">
+$(document).ready(function () {
+    var select = $("#' . dol_escape_js($htmlName) . '");
+    if (!$.fn.select2 || !select.data("select2")) {
+        return;
+    }
+    var withPicto = function (item) {
+        if (item.element && $(item.element).attr("data-html") !== undefined && typeof htmlEntityDecodeJs === "function") {
+            return htmlEntityDecodeJs($(item.element).attr("data-html"));
+        }
+        return item.text;
+    };
+    select.select2({templateResult: withPicto, templateSelection: withPicto, escapeMarkup: function (markup) { return markup; }, containerCssClass: ":all:", selectionCssClass: ":all:", dropdownCssClass: "ui-dialog"});
+});
+</script>';
+}
+
+/**
  * Level of the scale of a cotation, in the words and the colours of the simplified risk list
  *
  * @param  int    $cotation Cotation

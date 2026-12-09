@@ -14,30 +14,15 @@
     color: $dgb-muted;
   }
 
-  /* ---- Toolbar: search on the left, import of a library on the right ---- */
-
-  .digiboard-risklibrary-toolbar {
-    justify-content: space-between;
-
-    form {
-      margin: 0;
-    }
-  }
-
-  .digiboard-risklibrary-imports {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px 14px;
-    padding-left: 16px;
-    border-left: 1px solid $dgb-border-soft;
-  }
+  /* ---- Import of a CSV file of the user, a slim bar under the filters ---- */
 
   .digiboard-risklibrary-import {
-    display: inline-flex;
+    display: flex;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 8px;
+    margin: -6px 0 12px;
     font-size: 12.5px;
     font-weight: 600;
     color: $dgb-text-soft;
@@ -236,11 +221,6 @@
   @media (max-width: 1100px) {
     .digiboard-risklibrary-fields {
       grid-template-columns: 1fr 1fr;
-    }
-
-    .digiboard-risklibrary-imports {
-      padding-left: 0;
-      border-left: none;
     }
 
     .digiboard-risklibrary-card {

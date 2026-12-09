@@ -303,3 +303,6 @@ RiskLibrarySharedImportGithubConfirm   = Import the Evarisk library? Its models 
 RiskLibrarySharedImportGithubError     = Unable to read the Evarisk library (%s)
 RiskLibrarySharedGithubUrl             = Address of the Evarisk library
 RiskLibrarySharedGithubUrlDescription  = CSV file read by the "Evarisk library" button of the shared risk library; a link to a file on github.com will do. Empty: %s
+RiskLibrarySharedAppliedSomewhere      = Applied
+RiskLibrarySharedAllApplications       = Applied or not
+RiskLibrarySharedFilterEntity          = Applied in this entity

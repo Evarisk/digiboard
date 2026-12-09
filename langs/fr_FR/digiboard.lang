@@ -305,3 +305,6 @@ RiskLibrarySharedImportGithubConfirm   = Importer la bibliothèque Evarisk ? Ses
 RiskLibrarySharedImportGithubError     = Impossible de lire la bibliothèque Evarisk (%s)
 RiskLibrarySharedGithubUrl             = Adresse de la bibliothèque Evarisk
 RiskLibrarySharedGithubUrlDescription  = Fichier CSV lu par le bouton « Bibliothèque Evarisk » de la bibliothèque de risques partagée ; un lien vers un fichier sur github.com convient. Vide : %s
+RiskLibrarySharedAppliedSomewhere      = Appliqué
+RiskLibrarySharedAllApplications       = Appliqué ou non
+RiskLibrarySharedFilterEntity          = Appliqués dans cette entité

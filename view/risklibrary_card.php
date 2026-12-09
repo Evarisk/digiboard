@@ -424,6 +424,8 @@ if ($model && !$isForm) {
 
 print '</div>'; // end notion-wrapper
 
+print digiboard_risklibrary_category_select_script('category');
+
 // Action plan lines added, pasted and withdrawn; application tree checked by entity or as shown, filtered and counted
 print '<script>
 (function () {

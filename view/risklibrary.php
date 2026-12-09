@@ -63,27 +63,52 @@ if (!isModEnabled('digiriskdolibarr')) {
 $action         = GETPOST('action', 'aZ09');
 $confirm        = GETPOST('confirm', 'alpha');
 $modelId        = GETPOSTINT('modelid');
-$searchModel    = trim(GETPOST('search_model', 'alphanohtml'));
-$cotationFilter = GETPOST('cotation_filter', 'aZ09') ?: 'all';
-$pageUrl        = $_SERVER['PHP_SELF'];
-$cardUrl        = dol_buildpath('/digiboard/view/risklibrary_card.php', 1);
+$searchModel       = trim(GETPOST('search_model', 'alphanohtml'));
+$cotationFilter    = GETPOST('cotation_filter', 'aZ09') ?: 'all';
+$categoryFilter    = GETPOST('category_id', 'alpha') !== '' && GETPOSTINT('category_id') >= 0 ? GETPOSTINT('category_id') : -1;
+$applicationFilter = GETPOST('application_filter', 'aZ09');
+$filterEntity      = GETPOSTINT('filter_entity');
+$sortfield         = GETPOST('sortfield', 'aZ09');
+$sortorder         = strtoupper(GETPOST('sortorder', 'aZ09')) === 'DESC' ? 'DESC' : 'ASC';
+$page              = max(0, GETPOSTINT('page'));
+$limit             = GETPOSTINT('limit') > 0 ? GETPOSTINT('limit') : $conf->liste_limit;
+$pageUrl           = $_SERVER['PHP_SELF'];
+$cardUrl           = dol_buildpath('/digiboard/view/risklibrary_card.php', 1);
 
 $form        = new Form($db);
 $categories  = digiboard_risklibrary_categories();
 $models      = digiboard_risklibrary_fetch_all($db);
+$entities    = digiboard_risklibrary_entities($db);
 $levelLabels = digiboard_risklibrary_level_labels();
 if ($cotationFilter !== 'all' && !isset($levelLabels[$cotationFilter])) {
     $cotationFilter = 'all';
 }
-
-// The filters follow the links and the forms of the page, the list comes back as it was left
-$filterParams = array_filter(['search_model' => $searchModel, 'cotation_filter' => $cotationFilter !== 'all' ? $cotationFilter : '']);
-$listUrl      = $pageUrl . (!empty($filterParams) ? '?' . http_build_query($filterParams) : '');
-$linkUrl      = static fn (array $params): string => $pageUrl . '?' . http_build_query($params + $filterParams + ['token' => newToken()]);
-$filterInputs = '';
-foreach ($filterParams as $name => $value) {
-    $filterInputs .= '<input type="hidden" name="' . $name . '" value="' . dol_escape_htmltag($value) . '">';
+if (!isset($categories[$categoryFilter])) {
+    $categoryFilter = -1;
 }
+if (!in_array($applicationFilter, ['applied', 'notapplied'], true)) {
+    $applicationFilter = '';
+}
+if (!isset($entities[$filterEntity])) {
+    $filterEntity = 0;
+}
+if (!in_array($sortfield, ['ref', 'category', 'label', 'cotation', 'application'], true)) {
+    $sortfield = 'ref';
+}
+
+// The filters, the sort and the page follow the links and the forms, the list comes back as it was left
+$filterParams = array_filter([
+    'search_model'       => $searchModel,
+    'cotation_filter'    => $cotationFilter !== 'all' ? $cotationFilter : '',
+    'category_id'        => $categoryFilter >= 0 ? (string) $categoryFilter : '',
+    'application_filter' => $applicationFilter,
+    'filter_entity'      => $filterEntity > 0 ? (string) $filterEntity : '',
+    'limit'              => $limit != $conf->liste_limit ? (string) $limit : '',
+], static fn (string $value): bool => $value !== '');
+$listParams   = $filterParams + ['sortfield' => $sortfield, 'sortorder' => $sortorder] + ($page > 0 ? ['page' => $page] : []);
+$listUrl      = $pageUrl . '?' . http_build_query($listParams);
+$linkUrl      = static fn (array $params): string => $pageUrl . '?' . http_build_query($params + $listParams + ['token' => newToken()]);
+$param        = !empty($filterParams) ? '&' . http_build_query($filterParams) : '';
 
 /*
  * Actions
@@ -109,10 +134,10 @@ if ($action === 'confirm_deleteModel' && $confirm === 'yes' && $permissiontoadd 
     exit;
 }
 
-// Import of a library: a CSV file of the user, or the library Evarisk publishes on GitHub
-if (in_array($action, ['importLibrary', 'importGithub'], true) && $permissiontoadd) {
+// Import of a library: a CSV file of the user, or the library Evarisk publishes on GitHub, once confirmed
+if (($action === 'importLibrary' || ($action === 'confirm_importGithub' && $confirm === 'yes')) && $permissiontoadd) {
     $content = '';
-    if ($action === 'importGithub') {
+    if ($action === 'confirm_importGithub') {
         $remote = digiboard_risklibrary_fetch_remote(digiboard_risklibrary_github_url());
         if ($remote['error'] !== '') {
             setEventMessages($langs->trans('RiskLibrarySharedImportGithubError', $remote['error']), null, 'errors');
@@ -146,10 +171,14 @@ saturne_header(0, '', $title, $helpUrl);
 if ($action === 'deleteModel' && isset($models[$modelId])) {
     print $form->formconfirm($linkUrl(['modelid' => $modelId]), $langs->trans('RiskLibrarySharedDeleteModel'), $langs->trans('RiskLibrarySharedConfirmDelete', $models[$modelId]->ref . ' - ' . $models[$modelId]->label), 'confirm_deleteModel', '', 'yes', 1);
 }
+if ($action === 'importGithub' && $permissiontoadd) {
+    print $form->formconfirm($linkUrl([]), $langs->trans('RiskLibrarySharedImportGithub'), $langs->trans('RiskLibrarySharedImportGithubConfirm') . '<br><span class="opacitymedium">' . dol_escape_htmltag(digiboard_risklibrary_github_url()) . '</span>', 'confirm_importGithub', '', 'yes', 1);
+}
 
 print '<div class="notion-wrapper digiboard-risklibrary">';
 
 $buttons  = dolGetButtonTitle($langs->trans('RiskLibrarySharedExport'), '', 'fa fa-file-csv', $pageUrl . '?action=export&token=' . newToken(), '', !empty($models) ? 1 : 0);
+$buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedImportGithub'), $langs->trans('RiskLibrarySharedImportGithubHelp', digiboard_risklibrary_github_url()), 'fab fa-github', $linkUrl(['action' => 'importGithub']), '', $permissiontoadd ? 1 : 0);
 $buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedNewModel'), '', 'fa fa-plus-circle', $cardUrl . '?action=create', '', $permissiontoadd ? 1 : 0);
 print load_fiche_titre($title, $buttons, 'fontawesome_fa-book_fas');
 print '<div class="digiboard-risklibrary-intro">' . $langs->trans('SharedRiskLibraryIntro') . '</div>';
@@ -159,7 +188,7 @@ $levelCounts = array_fill_keys(array_keys($levelLabels), 0);
 foreach ($models as $model) {
     $levelCounts[digiboard_risklibrary_level_key($model->cotation)]++;
 }
-$metricUrl = static fn (string $level): string => $pageUrl . '?' . http_build_query(array_filter(['search_model' => $searchModel, 'cotation_filter' => $level !== 'all' ? $level : '']));
+$metricUrl = static fn (string $level): string => $pageUrl . '?' . http_build_query(array_merge(array_diff_key($filterParams, ['cotation_filter' => 1]), $level !== 'all' ? ['cotation_filter' => $level] : [], ['sortfield' => $sortfield, 'sortorder' => $sortorder]));
 print '<div class="notion-metrics-bar">';
 print '<a href="' . $metricUrl('all') . '" class="notion-metric-pill metric-all' . ($cotationFilter === 'all' ? ' active' : '') . '">';
 print '<span class="notion-metric-count">' . count($models) . '</span> ' . $langs->trans('RiskLibrarySharedAllModels') . '</a>';
@@ -169,37 +198,54 @@ foreach ($levelLabels as $level => $labelKey) {
 }
 print '</div>';
 
-// Search on the left, import of a library on the right: a file of the user, or the library of Evarisk
-print '<div class="notion-filter-card digiboard-risklibrary-toolbar">';
-print '<form method="GET" action="' . $pageUrl . '" class="notion-search-group">';
+// Filters: where it is applied, its category, applied or not, and a search in its words
+print '<form method="GET" action="' . $pageUrl . '" class="notion-filter-card digiboard-risklibrary-filters">';
 if ($cotationFilter !== 'all') {
     print '<input type="hidden" name="cotation_filter" value="' . $cotationFilter . '">';
 }
-print '<input type="text" name="search_model" value="' . dol_escape_htmltag($searchModel) . '" placeholder="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedSearch')) . '">';
-print '<input type="submit" class="button" value="' . dol_escape_htmltag($langs->transnoentities('Search')) . '">';
-if (!empty($filterParams)) {
+print '<input type="hidden" name="sortfield" value="' . $sortfield . '">';
+print '<input type="hidden" name="sortorder" value="' . $sortorder . '">';
+if ($limit != $conf->liste_limit) {
+    print '<input type="hidden" name="limit" value="' . $limit . '">';
+}
+if (count($entities) > 1) {
+    print '<div class="notion-filter-group">';
+    print '<span class="opacitymedium" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedFilterEntity')) . '"><i class="fas fa-building pictofixedwidth"></i></span>';
+    print $form->selectarray('filter_entity', [0 => '-- ' . $langs->transnoentities('AllEstablishments') . ' --'] + $entities, $filterEntity, 0, 0, 0, '', 0, 0, 0, '', 'minwidth200', 1);
+    print '</div>';
+}
+print '<div class="notion-filter-group">';
+print '<span class="opacitymedium" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedCategory')) . '"><i class="fas fa-exclamation-triangle pictofixedwidth"></i></span>';
+$allCategories = '-- ' . $langs->transnoentities('AllCategories') . ' --';
+print $form->selectarray('category_id', [-1 => ['label' => $allCategories, 'data-html' => dol_escape_htmltag($allCategories)]] + digiboard_risklibrary_category_options($categories), $categoryFilter, 0, 0, 0, '', 0, 0, 0, '', 'minwidth220 digiboard-risklibrary-category-select', 1);
+print '</div>';
+print '<div class="notion-filter-group">';
+print '<span class="opacitymedium" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedApplication')) . '"><i class="fas fa-sitemap pictofixedwidth"></i></span>';
+print $form->selectarray('application_filter', ['' => '-- ' . $langs->transnoentities('RiskLibrarySharedAllApplications') . ' --', 'applied' => $langs->transnoentities('RiskLibrarySharedAppliedSomewhere'), 'notapplied' => $langs->transnoentities('RiskLibrarySharedNotApplied')], $applicationFilter, 0, 0, 0, '', 0, 0, 0, '', 'minwidth150', 1);
+print '</div>';
+print '<div class="notion-search-group">';
+print '<input type="text" name="search_model" class="centpercent" value="' . dol_escape_htmltag($searchModel) . '" placeholder="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedSearch')) . '">';
+print '<input type="submit" class="button small" value="' . dol_escape_htmltag($langs->transnoentities('Search')) . '">';
+if (!empty(array_diff_key($filterParams, ['limit' => 1]))) {
     print '<a href="' . $pageUrl . '" class="notion-btn-reset" title="' . dol_escape_htmltag($langs->transnoentities('Reset')) . '"><i class="fas fa-times"></i></a>';
 }
+print '</div>';
 print '</form>';
+
+// Import of a library from a CSV file of the user
 if ($permissiontoadd) {
-    print '<div class="digiboard-risklibrary-imports">';
     print '<form method="POST" action="' . $pageUrl . '" enctype="multipart/form-data" class="digiboard-risklibrary-import">';
     print '<input type="hidden" name="token" value="' . newToken() . '">';
     print '<input type="hidden" name="action" value="importLibrary">';
-    print $filterInputs;
+    foreach ($listParams as $name => $value) {
+        print '<input type="hidden" name="' . $name . '" value="' . dol_escape_htmltag((string) $value) . '">';
+    }
+    print '<i class="fas fa-file-import opacitymedium"></i>';
     print $form->textwithpicto($langs->trans('RiskLibrarySharedImport'), $langs->trans('RiskLibrarySharedImportHelp'));
     print '<input type="file" name="libraryfile" accept=".csv,text/csv" required>';
-    print '<input type="submit" class="button" value="' . dol_escape_htmltag($langs->transnoentities('Import')) . '">';
+    print '<input type="submit" class="button small" value="' . dol_escape_htmltag($langs->transnoentities('Import')) . '">';
     print '</form>';
-    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-import" onsubmit="return confirm(this.dataset.confirm);" data-confirm="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedImportGithubConfirm')) . '">';
-    print '<input type="hidden" name="token" value="' . newToken() . '">';
-    print '<input type="hidden" name="action" value="importGithub">';
-    print $filterInputs;
-    print '<button type="submit" class="notion-action-btn is-primary" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedImportGithubHelp', digiboard_risklibrary_github_url())) . '"><i class="fab fa-github"></i> ' . $langs->trans('RiskLibrarySharedImportGithub') . '</button>';
-    print '</form>';
-    print '</div>';
 }
-print '</div>';
 
 /*
  * List of the models
@@ -207,9 +253,31 @@ print '</div>';
 
 $links = digiboard_risklibrary_fetch_links($db);
 
-// Models the filters keep: their level, and the search in their code, label, description, category and actions
-$visibleModels = array_filter($models, static function (stdClass $model) use ($cotationFilter, $searchModel, $categories): bool {
+// Where each model is applied: its GP/UT and their entities
+$applications = [];
+foreach ($models as $model) {
+    $applications[$model->rowid] = ['elements' => 0, 'entities' => []];
+    foreach ($links[$model->rowid] ?? [] as $link) {
+        if ($link->applied) {
+            $applications[$model->rowid]['elements']++;
+            $applications[$model->rowid]['entities'][$link->element_entity] = true;
+        }
+    }
+}
+
+// Models the filters keep: their level, category, application, and the search in their words and actions
+$visibleModels = array_filter($models, static function (stdClass $model) use ($cotationFilter, $categoryFilter, $applicationFilter, $filterEntity, $searchModel, $categories, $applications): bool {
+    $application = $applications[$model->rowid];
     if ($cotationFilter !== 'all' && digiboard_risklibrary_level_key($model->cotation) !== $cotationFilter) {
+        return false;
+    }
+    if ($categoryFilter >= 0 && $model->category !== $categoryFilter) {
+        return false;
+    }
+    if (($applicationFilter === 'applied' && $application['elements'] === 0) || ($applicationFilter === 'notapplied' && $application['elements'] > 0)) {
+        return false;
+    }
+    if ($filterEntity > 0 && !isset($application['entities'][$filterEntity])) {
         return false;
     }
     if ($searchModel === '') {
@@ -220,33 +288,65 @@ $visibleModels = array_filter($models, static function (stdClass $model) use ($c
     return mb_stripos($haystack, $searchModel) !== false;
 });
 
+// Sorted by the column chosen, then by code
+uasort($visibleModels, static function (stdClass $a, stdClass $b) use ($sortfield, $sortorder, $categories, $applications): int {
+    switch ($sortfield) {
+        case 'category':
+            $result = strcoll((string) ($categories[$a->category]['name'] ?? ''), (string) ($categories[$b->category]['name'] ?? ''));
+            break;
+        case 'label':
+            $result = strcasecmp($a->label, $b->label);
+            break;
+        case 'cotation':
+            $result = $a->cotation <=> $b->cotation;
+            break;
+        case 'application':
+            $result = $applications[$a->rowid]['elements'] <=> $applications[$b->rowid]['elements'];
+            break;
+        default:
+            $result = 0;
+    }
+    $result = $result ?: strnatcasecmp($a->ref, $b->ref);
+
+    return $sortorder === 'DESC' ? -$result : $result;
+});
+
+// The page asked, the last one when the filters left fewer models
+$total = count($visibleModels);
+if ($page * $limit >= $total) {
+    $page = max(0, (int) ceil($total / $limit) - 1);
+}
+$pageModels = array_slice($visibleModels, $page * $limit, $limit, true);
+
+// Count and pages, the limit chosen sends the form back
+print '<form method="GET" action="' . $pageUrl . '" id="searchFormList">';
+foreach (array_diff_key($filterParams, ['limit' => 1]) + ['sortfield' => $sortfield, 'sortorder' => $sortorder] as $name => $value) {
+    print '<input type="hidden" name="' . $name . '" value="' . dol_escape_htmltag((string) $value) . '">';
+}
+// Lines left from this page on, one more than the limit at most: what tells print_barre_liste() a next page exists
+print_barre_liste('', $page, $pageUrl, $param, $sortfield, $sortorder, '', min($total - $page * $limit, $limit + 1), $total, 'fa-book', 0, '', '', $limit, 0, 0, 1);
+print '</form>';
+
 print '<div class="notion-table-card">';
 print '<table class="notion-table">';
 print '<thead><tr>';
-print '<th class="notion-col-ref">' . $langs->trans('RiskLibrarySharedCode') . '</th>';
-print '<th class="center notion-col-category">' . $langs->trans('RiskLibrarySharedCategoryShort') . '</th>';
-print '<th class="notion-col-description">' . $langs->trans('RiskLibrarySharedModel') . '</th>';
-print '<th class="digiboard-risklibrary-col-cotation">' . $langs->trans('RiskLibrarySharedCotation') . '</th>';
+print_liste_field_titre('RiskLibrarySharedCode', $pageUrl, 'ref', '', $param, '', $sortfield, $sortorder, 'nowrap notion-col-ref ');
+print_liste_field_titre('RiskLibrarySharedCategoryShort', $pageUrl, 'category', '', $param, '', $sortfield, $sortorder, 'center nowrap notion-col-category ');
+print_liste_field_titre('RiskLibrarySharedModel', $pageUrl, 'label', '', $param, '', $sortfield, $sortorder, 'notion-col-description ');
+print_liste_field_titre('RiskLibrarySharedCotation', $pageUrl, 'cotation', '', $param, '', $sortfield, $sortorder, 'nowrap digiboard-risklibrary-col-cotation ');
 print '<th class="digiboard-risklibrary-col-plan"><i class="fas fa-tasks"></i> ' . $langs->trans('RiskLibrarySharedActionPlan') . '</th>';
-print '<th class="digiboard-risklibrary-col-application">' . $langs->trans('RiskLibrarySharedApplication') . '</th>';
+print_liste_field_titre('RiskLibrarySharedApplication', $pageUrl, 'application', '', $param, '', $sortfield, $sortorder, 'nowrap digiboard-risklibrary-col-application ');
 print '<th class="digiboard-risklibrary-col-buttons"></th>';
 print '</tr></thead>';
 print '<tbody>';
 
-if (empty($visibleModels)) {
+if (empty($pageModels)) {
     print '<tr><td colspan="7"><span class="notion-empty-text">' . $langs->trans(empty($models) ? 'RiskLibrarySharedNoModel' : 'RiskLibrarySharedNoMatch') . '</span></td></tr>';
 }
 
-foreach ($visibleModels as $model) {
-    // Where the model is applied: its GP/UT and their entities
-    $appliedElements = 0;
-    $appliedEntities = [];
-    foreach ($links[$model->rowid] ?? [] as $link) {
-        if ($link->applied) {
-            $appliedElements++;
-            $appliedEntities[$link->element_entity] = true;
-        }
-    }
+foreach ($pageModels as $model) {
+    $appliedElements = $applications[$model->rowid]['elements'];
+    $appliedEntities = $applications[$model->rowid]['entities'];
     $modelUrl = $cardUrl . '?id=' . $model->rowid;
 
     print '<tr>';
@@ -303,6 +403,8 @@ print '</table>';
 print '</div>';
 
 print '</div>'; // end notion-wrapper
+
+print digiboard_risklibrary_category_select_script('category_id');
 
 // End of page
 llxFooter();
