@@ -288,3 +288,56 @@ RiskLibrarySharedExport                = Exporter la bibliothèque (CSV)
 RiskLibrarySharedNoDUProject           = L'entité %s n'a pas de projet DU : activez Digirisk dans cette entité
 RiskLibrarySharedAssessmentCreated     = Cotation de référence de la bibliothèque partagée (%s)
 RiskLibrarySharedAssessmentUpdated     = Cotation mise à jour par la bibliothèque partagée (%s)
+
+#
+# GP/UT models of the shared library - Modèles de GP/UT de la bibliothèque partagée
+#
+
+ElementLibrary                   = Bibliothèque de GP/UT partagée
+ElementLibraryMenu               = Bibliothèque de GP/UT
+ElementLibraryIntro              = Les GP/UT génériques se gèrent ici une seule fois, avec les modèles de risque de la bibliothèque qu'ils portent. Appliqué à une entité, un modèle y crée un vrai GP/UT, ou rattache celui qu'elle a déjà : son libellé et sa description s'imposent, ses risques y sont créés comme depuis la bibliothèque de risques. Sur un GP/UT rattaché, les risques partagés importés depuis le GP/UT d'origine sont retirés quand leur copie arrive, pour ne pas compter deux fois.
+ElementLibraryType               = Type
+ElementLibraryWorkunits          = Unités de travail
+ElementLibraryGroupments         = Groupements
+ElementLibrarySearch             = Rechercher un code, un libellé, un risque…
+ElementLibraryNoModel            = Aucun modèle : créez-en un ou importez les GP/UT d'un groupement.
+ElementLibraryRisks              = Risques
+ElementLibraryRisksHelp          = Modèles de la bibliothèque de risques créés sur chaque GP/UT lié. En ajouter un le crée partout ; en retirer un archive ses risques.
+ElementLibraryRiskCount          = %s risque(s)
+ElementLibraryNoRisk             = Aucun risque
+ElementLibraryNoRiskModel        = La bibliothèque de risques est vide : créez-y des modèles, ou importez un groupement, qui les crée.
+ElementLibraryFilterRisks        = Filtrer les modèles de risque…
+ElementLibraryImport             = Importer les GP/UT d'un groupement
+ElementLibraryImportHelp         = Chaque GP/UT placé directement sous le groupement devient un modèle, et chacun de ses risques un modèle de la bibliothèque de risques, avec sa cotation et ses tâches comme plan d'action. Un GP/UT ou un risque déjà importé met son modèle à jour, et la modification est appliquée partout. Les GP/UT des autres entités qui ont importé ses risques partagés sont ensuite proposés au rattachement.
+ElementLibraryImportChoose       = Choisir un groupement…
+ElementLibraryImportDone         = Import : %s modèle(s) de GP/UT, %s modèle(s) de risque
+ElementLibraryImportedFrom       = Importé de l'entité %s
+ElementLibraryEditHelp           = À l'enregistrement, le libellé, la description et les risques sont appliqués à tous les GP/UT liés à ce modèle, dans toutes les entités.
+ElementLibraryConfirmDelete      = Supprimer le modèle %s ? Les GP/UT et les risques déjà créés restent, mais la bibliothèque ne les mettra plus à jour.
+ElementLibraryPropagated         = Modification appliquée à %s GP/UT
+ElementLibraryPropagateErrors    = %s GP/UT n'ont pas pu être mis à jour
+ElementLibraryApplyHelp          = Une ligne par entité. Rattacher reprend un GP/UT que l'entité a déjà : ceux qui ont importé les risques partagés du GP/UT d'origine sont proposés en premier. Créer en ajoute un à l'endroit choisi. Retirer archive les risques de la bibliothèque ; un GP/UT créé par la bibliothèque est archivé aussi, un GP/UT rattaché est seulement détaché.
+ElementLibraryEntity             = Entité
+ElementLibraryCurrent            = Actuellement
+ElementLibraryChoice             = Choix
+ElementLibraryKeep               = Garder %s
+ElementLibraryWithdrawChoice     = Retirer de cette entité
+ElementLibraryNotApplied         = Ne pas appliquer
+ElementLibraryBindProposed       = Rattacher (proposé)
+ElementLibraryBindOther          = Rattacher un autre GP/UT
+ElementLibraryCreate             = Créer
+ElementLibraryCreateRoot         = Créer à la racine
+ElementLibraryCreateUnder        = Créer sous %s
+ElementLibraryOriginCreated      = créé
+ElementLibraryOriginBound        = rattaché
+ElementLibraryLinkedRisks        = %s risque(s) de la bibliothèque sur %s
+ElementLibraryWithdrawnCurrent   = retiré, %s
+ElementLibraryProposed           = proposé : %s
+ElementLibraryProposedShared     = %s risque(s) partagé(s) importé(s)
+ElementLibraryProposedLabel      = même libellé
+ElementLibraryUseProposals       = Prendre les %s rattachement(s) proposé(s)
+ElementLibraryChangedCount       = %s entité(s) modifiée(s)
+ElementLibraryBoundCount         = %s rattaché(s)
+ElementLibraryApplied            = %s GP/UT créé(s) ou restauré(s), %s rattaché(s), %s retiré(s)
+ElementLibraryUnshared           = %s import(s) de risque partagé retiré(s), remplacé(s) par la copie de la bibliothèque
+ElementLibraryBindNotFound       = Le GP/UT %s n'est pas un GP/UT actif de l'entité, du même type que le modèle

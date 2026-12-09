@@ -286,3 +286,56 @@ RiskLibrarySharedExport                = Export the library (CSV)
 RiskLibrarySharedNoDUProject           = Entity %s has no DU project: enable Digirisk in this entity
 RiskLibrarySharedAssessmentCreated     = Reference cotation of the shared library (%s)
 RiskLibrarySharedAssessmentUpdated     = Cotation updated by the shared library (%s)
+
+#
+# GP/UT models of the shared library
+#
+
+ElementLibrary                   = Shared GP/UT library
+ElementLibraryMenu               = GP/UT library
+ElementLibraryIntro              = Generic GP/UT are managed here once, with the risk models of the library they carry. Applied to an entity, a model creates a real GP/UT there, or binds the one it already has: its label and description are imposed, its risks are created there as from the risk library. On a bound GP/UT, the shared risks imported from the original GP/UT are withdrawn once their copy arrives, so that they are not counted twice.
+ElementLibraryType               = Type
+ElementLibraryWorkunits          = Work units
+ElementLibraryGroupments         = Groupments
+ElementLibrarySearch             = Search a code, a label, a risk…
+ElementLibraryNoModel            = No model: create one or import the GP/UT of a groupment.
+ElementLibraryRisks              = Risks
+ElementLibraryRisksHelp          = Models of the risk library created on each linked GP/UT. Adding one creates it everywhere; removing one archives its risks.
+ElementLibraryRiskCount          = %s risk(s)
+ElementLibraryNoRisk             = No risk
+ElementLibraryNoRiskModel        = The risk library is empty: create models there, or import a groupment, which creates them.
+ElementLibraryFilterRisks        = Filter the risk models…
+ElementLibraryImport             = Import the GP/UT of a groupment
+ElementLibraryImportHelp         = Each GP/UT right under the groupment becomes a model, and each of its risks a model of the risk library, with its cotation and its tasks as action plan. A GP/UT or a risk imported before updates its model, and the change is applied everywhere. The GP/UT of the other entities that imported its shared risks are then proposed for binding.
+ElementLibraryImportChoose       = Choose a groupment…
+ElementLibraryImportDone         = Import: %s GP/UT model(s), %s risk model(s)
+ElementLibraryImportedFrom       = Imported from entity %s
+ElementLibraryEditHelp           = On save, the label, the description and the risks are applied to every GP/UT linked to this model, in every entity.
+ElementLibraryConfirmDelete      = Delete the model %s? The GP/UT and the risks already created stay, but the library will no longer update them.
+ElementLibraryPropagated         = Change applied to %s GP/UT
+ElementLibraryPropagateErrors    = %s GP/UT could not be updated
+ElementLibraryApplyHelp          = One line per entity. Bind takes a GP/UT the entity already has: those that imported the shared risks of the original GP/UT are proposed first. Create adds one where chosen. Withdraw archives the risks of the library; a GP/UT created by the library is archived too, a bound GP/UT is only detached.
+ElementLibraryEntity             = Entity
+ElementLibraryCurrent            = Now
+ElementLibraryChoice             = Choice
+ElementLibraryKeep               = Keep %s
+ElementLibraryWithdrawChoice     = Withdraw from this entity
+ElementLibraryNotApplied         = Do not apply
+ElementLibraryBindProposed       = Bind (proposed)
+ElementLibraryBindOther          = Bind another GP/UT
+ElementLibraryCreate             = Create
+ElementLibraryCreateRoot         = Create at the root
+ElementLibraryCreateUnder        = Create under %s
+ElementLibraryOriginCreated      = created
+ElementLibraryOriginBound        = bound
+ElementLibraryLinkedRisks        = %s library risk(s) out of %s
+ElementLibraryWithdrawnCurrent   = withdrawn, %s
+ElementLibraryProposed           = proposed: %s
+ElementLibraryProposedShared     = %s shared risk(s) imported
+ElementLibraryProposedLabel      = same label
+ElementLibraryUseProposals       = Take the %s proposed binding(s)
+ElementLibraryChangedCount       = %s entity(ies) changed
+ElementLibraryBoundCount         = %s bound
+ElementLibraryApplied            = %s GP/UT created or restored, %s bound, %s withdrawn
+ElementLibraryUnshared           = %s shared risk import(s) withdrawn, replaced by the library copy
+ElementLibraryBindNotFound       = The GP/UT %s is not an active GP/UT of the entity, of the same type as the model

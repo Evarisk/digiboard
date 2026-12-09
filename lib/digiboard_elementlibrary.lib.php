@@ -1,0 +1,807 @@
+<?php
+/* Copyright (C) 2026 EVARISK <technique@evarisk.com>
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * \file    lib/digiboard_elementlibrary.lib.php
+ * \ingroup digiboard
+ * \brief   GP/UT models of the shared library (#155): a generic GP or UT managed once from DigiBoard, with the risk models
+ *          of #149 it carries. Applied to an entity, it creates a real GP/UT there, or binds the one the entity already
+ *          has; its label and description are imposed on all of them, and its risk models are applied to each with the
+ *          mechanism of #149. On a bound GP/UT, the shared risks imported from the generic GP/UT are withdrawn as their
+ *          copy arrives.
+ *
+ * Tables: llx_digiboard_elementlibrary (the models), llx_digiboard_elementlibrary_risk (the risk models of a model, with
+ * the risk they were imported from) and llx_digiboard_elementlibrary_element (the GP/UT of each entity linked to a model).
+ */
+
+require_once __DIR__ . '/digiboard_risklibrary.lib.php';
+
+/**
+ * Return the GP/UT models of the library of the current entity, with their risk models
+ *
+ * @param  DoliDB               $db Database handler
+ * @return array<int, stdClass>     Models (rowid, ref, element_type, label, description, source_entity, fk_source_element,
+ *                                  risks: source risk ID or 0, by risk model ID), by ID
+ */
+function digiboard_elementlibrary_fetch_all(DoliDB $db): array
+{
+    global $conf;
+
+    $models = [];
+
+    $sql  = 'SELECT rowid, ref, element_type, label, description, source_entity, fk_source_element FROM ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary';
+    $sql .= ' WHERE entity = ' . (int) $conf->entity;
+    $sql .= ' ORDER BY ref ASC, rowid ASC';
+
+    $resql = $db->query($sql);
+    if (!$resql) {
+        dol_syslog(__FUNCTION__ . ': ' . $db->lasterror(), LOG_ERR);
+        return $models;
+    }
+    while ($obj = $db->fetch_object($resql)) {
+        $obj->rowid             = (int) $obj->rowid;
+        $obj->description       = (string) $obj->description;
+        $obj->source_entity     = (int) $obj->source_entity;
+        $obj->fk_source_element = (int) $obj->fk_source_element;
+        $obj->risks             = [];
+
+        $models[$obj->rowid] = $obj;
+    }
+    $db->free($resql);
+
+    $sql   = 'SELECT fk_elementlibrary, fk_risklibrary, fk_source_risk FROM ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_risk';
+    $sql  .= ' WHERE entity = ' . (int) $conf->entity . ' ORDER BY rowid ASC';
+    $resql = $db->query($sql);
+    while ($resql && ($obj = $db->fetch_object($resql))) {
+        if (isset($models[(int) $obj->fk_elementlibrary])) {
+            $models[(int) $obj->fk_elementlibrary]->risks[(int) $obj->fk_risklibrary] = (int) $obj->fk_source_risk;
+        }
+    }
+
+    return $models;
+}
+
+/**
+ * Return the GP/UT linked to the models, with their ref, label and status as they are now
+ *
+ * @param  DoliDB                           $db Database handler
+ * @return array<int, array<int, stdClass>>     Link (rowid, element_entity, fk_element, origin, applied, ref, label, status),
+ *                                              by model ID then entity; ref is empty when the GP/UT is gone
+ */
+function digiboard_elementlibrary_fetch_links(DoliDB $db): array
+{
+    global $conf;
+
+    $links = [];
+
+    $sql  = 'SELECT l.rowid, l.fk_elementlibrary, l.element_entity, l.fk_element, l.origin, l.applied, l.date_sync,';
+    $sql .= ' e.ref, e.label, e.status';
+    $sql .= ' FROM ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element l';
+    $sql .= ' LEFT JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement e ON e.rowid = l.fk_element';
+    $sql .= ' WHERE l.entity = ' . (int) $conf->entity;
+    $sql .= ' ORDER BY l.applied ASC, l.rowid ASC';
+
+    $resql = $db->query($sql);
+    if (!$resql) {
+        dol_syslog(__FUNCTION__ . ': ' . $db->lasterror(), LOG_ERR);
+        return $links;
+    }
+    while ($obj = $db->fetch_object($resql)) {
+        $obj->rowid          = (int) $obj->rowid;
+        $obj->element_entity = (int) $obj->element_entity;
+        $obj->fk_element     = (int) $obj->fk_element;
+        $obj->applied        = (int) $obj->applied;
+        $obj->ref            = (string) $obj->ref;
+        $obj->label          = (string) $obj->label;
+        $obj->status         = (int) $obj->status;
+
+        // One link per model and entity: the applied one wins over a former one, read first
+        $links[(int) $obj->fk_elementlibrary][$obj->element_entity] = $obj;
+    }
+    $db->free($resql);
+
+    return $links;
+}
+
+/**
+ * Run a callback in the entity of a GP/UT with the constants of that entity that DigiriskElement::create() reads from
+ * the session: the numbering of the GP/UT and the standard they belong to are the entity's own
+ *
+ * @param  DoliDB   $db       Database handler
+ * @param  int      $entity   Entity to run in
+ * @param  callable $callback Callback
+ * @return mixed              What the callback returns
+ */
+function digiboard_elementlibrary_in_entity(DoliDB $db, int $entity, callable $callback)
+{
+    global $conf;
+
+    $names = ['DIGIRISKDOLIBARR_ACTIVE_STANDARD', 'DIGIRISKDOLIBARR_GROUPMENT_ADDON', 'DIGIRISKDOLIBARR_WORKUNIT_ADDON'];
+    $saved = [];
+    foreach ($names as $name) {
+        $saved[$name] = $conf->global->$name ?? null;
+        $value        = digiboard_risklibrary_entity_const($db, $name, $entity);
+        if ($value !== '') {
+            $conf->global->$name = $value;
+        }
+    }
+
+    try {
+        return digiboard_risklibrary_in_entity($entity, $callback);
+    } finally {
+        foreach ($saved as $name => $value) {
+            $conf->global->$name = $value;
+        }
+    }
+}
+
+/**
+ * Create or update a GP/UT model
+ *
+ * @param  DoliDB        $db       Database handler
+ * @param  User          $user     User saving the model
+ * @param  stdClass|null $previous Model to update, null to create one
+ * @param  array{ref: string, element_type: string, label: string, description: string, source_entity?: int, fk_source_element?: int} $values Values
+ * @return int                     ID of the model, <= 0 on error
+ */
+function digiboard_elementlibrary_save(DoliDB $db, User $user, ?stdClass $previous, array $values): int
+{
+    global $conf;
+
+    if ($previous) {
+        $sql  = 'UPDATE ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary SET';
+        $sql .= " ref = '" . $db->escape($values['ref']) . "',";
+        $sql .= " element_type = '" . $db->escape($values['element_type']) . "',";
+        $sql .= " label = '" . $db->escape($values['label']) . "',";
+        $sql .= " description = '" . $db->escape($values['description']) . "',";
+        // An import keeps the GP/UT the model came from up to date
+        if (!empty($values['fk_source_element'])) {
+            $sql .= ' source_entity = ' . (int) $values['source_entity'] . ', fk_source_element = ' . (int) $values['fk_source_element'] . ',';
+        }
+        $sql .= ' fk_user_modif = ' . (int) $user->id;
+        $sql .= ' WHERE rowid = ' . (int) $previous->rowid . ' AND entity = ' . (int) $conf->entity;
+
+        return $db->query($sql) ? (int) $previous->rowid : -1;
+    }
+
+    $sql  = 'INSERT INTO ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary (entity, ref, date_creation, element_type, label, description, source_entity, fk_source_element, fk_user_creat)';
+    $sql .= ' VALUES (' . (int) $conf->entity . ", '" . $db->escape($values['ref']) . "', '" . $db->idate(dol_now()) . "', '" . $db->escape($values['element_type']) . "', ";
+    $sql .= "'" . $db->escape($values['label']) . "', '" . $db->escape($values['description']) . "', ";
+    $sql .= (!empty($values['source_entity']) ? (int) $values['source_entity'] : 'NULL') . ', ' . (!empty($values['fk_source_element']) ? (int) $values['fk_source_element'] : 'NULL') . ', ' . (int) $user->id . ')';
+    if (!$db->query($sql)) {
+        return -1;
+    }
+
+    return (int) $db->last_insert_id(MAIN_DB_PREFIX . 'digiboard_elementlibrary');
+}
+
+/**
+ * Set the risk models a GP/UT model carries
+ *
+ * @param  DoliDB          $db          Database handler
+ * @param  int             $modelId     GP/UT model
+ * @param  array<int, int> $current     Risk models it carries now, source risk by risk model ID
+ * @param  array<int, int> $wanted      Risk models it must carry, source risk (0 if none) by risk model ID
+ * @return array{added: array<int>, removed: array<int>}|int Risk models added and removed, < 0 on error
+ */
+function digiboard_elementlibrary_save_risks(DoliDB $db, int $modelId, array $current, array $wanted)
+{
+    global $conf;
+
+    $added   = array_keys(array_diff_key($wanted, $current));
+    $removed = array_keys(array_diff_key($current, $wanted));
+
+    foreach ($added as $riskModelId) {
+        $sql  = 'INSERT INTO ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_risk (entity, date_creation, fk_elementlibrary, fk_risklibrary, fk_source_risk)';
+        $sql .= ' VALUES (' . (int) $conf->entity . ", '" . $db->idate(dol_now()) . "', " . $modelId . ', ' . (int) $riskModelId . ', ' . (!empty($wanted[$riskModelId]) ? (int) $wanted[$riskModelId] : 'NULL') . ')';
+        if (!$db->query($sql)) {
+            return -1;
+        }
+    }
+    // A model imported again keeps the risk it came from up to date
+    foreach (array_intersect_key($wanted, $current) as $riskModelId => $sourceRisk) {
+        if ($sourceRisk > 0 && $sourceRisk !== (int) $current[$riskModelId]) {
+            $db->query('UPDATE ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_risk SET fk_source_risk = ' . (int) $sourceRisk . ' WHERE fk_elementlibrary = ' . $modelId . ' AND fk_risklibrary = ' . (int) $riskModelId);
+        }
+    }
+    if (!empty($removed)) {
+        $sql = 'DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_risk WHERE fk_elementlibrary = ' . $modelId . ' AND fk_risklibrary IN (' . implode(',', array_map('intval', $removed)) . ')';
+        if (!$db->query($sql)) {
+            return -1;
+        }
+    }
+
+    return ['added' => $added, 'removed' => $removed];
+}
+
+/**
+ * Delete a GP/UT model: the GP/UT and the risks already made stay, the library no longer updates them
+ *
+ * @param  DoliDB $db      Database handler
+ * @param  int    $modelId Model to delete
+ * @return int             1 if OK, < 0 on error
+ */
+function digiboard_elementlibrary_delete(DoliDB $db, int $modelId): int
+{
+    global $conf;
+
+    $db->begin();
+    foreach (['digiboard_elementlibrary_element', 'digiboard_elementlibrary_risk'] as $table) {
+        if (!$db->query('DELETE FROM ' . MAIN_DB_PREFIX . $table . ' WHERE fk_elementlibrary = ' . $modelId . ' AND entity = ' . (int) $conf->entity)) {
+            $db->rollback();
+            return -1;
+        }
+    }
+    if (!$db->query('DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary WHERE rowid = ' . $modelId . ' AND entity = ' . (int) $conf->entity)) {
+        $db->rollback();
+        return -1;
+    }
+    $db->commit();
+
+    return 1;
+}
+
+/**
+ * GP/UT of the entities that look like the model, to bind instead of creating a new one: those that imported the shared
+ * risks of the GP/UT the model came from (strongest first), then those of the same type and label
+ *
+ * @param  DoliDB          $db        Database handler
+ * @param  stdClass        $model     GP/UT model
+ * @param  array<int>      $entityIds Entities
+ * @param  array<int, int> $linked    GP/UT left out (linked to another model, or a model source), by ID
+ * @return array<int, array<int, array{reason: string, count: int}>> Candidates, by entity then GP/UT ID, best first
+ */
+function digiboard_elementlibrary_candidates(DoliDB $db, stdClass $model, array $entityIds, array $linked): array
+{
+    $candidates = [];
+    if (empty($entityIds)) {
+        return $candidates;
+    }
+    $entityList = implode(',', array_map('intval', $entityIds));
+
+    if ($model->fk_source_element > 0) {
+        $sql  = 'SELECT t.rowid, t.entity, COUNT(*) AS nb FROM ' . MAIN_DB_PREFIX . 'element_element ee';
+        $sql .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_risk r ON r.rowid = ee.fk_source AND r.fk_element = ' . (int) $model->fk_source_element;
+        $sql .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement t ON t.rowid = ee.fk_target';
+        $sql .= " WHERE ee.sourcetype = 'digiriskdolibarr_risk' AND ee.targettype = 'digiriskdolibarr_digiriskelement'";
+        $sql .= ' AND t.status = 1 AND t.entity IN (' . $entityList . ") AND t.element_type = '" . $db->escape($model->element_type) . "'";
+        $sql .= ' GROUP BY t.rowid, t.entity ORDER BY nb DESC, t.rowid ASC';
+        $resql = $db->query($sql);
+        while ($resql && ($obj = $db->fetch_object($resql))) {
+            if (!isset($linked[(int) $obj->rowid])) {
+                $candidates[(int) $obj->entity][(int) $obj->rowid] = ['reason' => 'shared', 'count' => (int) $obj->nb];
+            }
+        }
+    }
+
+    $sql  = 'SELECT rowid, entity FROM ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement';
+    $sql .= ' WHERE status = 1 AND entity IN (' . $entityList . ") AND element_type = '" . $db->escape($model->element_type) . "'";
+    $sql .= " AND LOWER(TRIM(label)) = '" . $db->escape(dol_strtolower(trim($model->label))) . "'";
+    $sql .= $model->fk_source_element > 0 ? ' AND rowid <> ' . (int) $model->fk_source_element : '';
+    $resql = $db->query($sql);
+    while ($resql && ($obj = $db->fetch_object($resql))) {
+        if (!isset($linked[(int) $obj->rowid]) && !isset($candidates[(int) $obj->entity][(int) $obj->rowid])) {
+            $candidates[(int) $obj->entity][(int) $obj->rowid] = ['reason' => 'label', 'count' => 0];
+        }
+    }
+
+    return $candidates;
+}
+
+/**
+ * Bring a GP/UT in line with its model: the label and the description of the model are imposed
+ *
+ * @param  DoliDB          $db      Database handler
+ * @param  User            $user    User applying the library
+ * @param  stdClass        $model   GP/UT model
+ * @param  DigiriskElement $element GP/UT of any entity
+ * @return int                      1 if it changed, 0 if it was up to date, < 0 on error
+ */
+function digiboard_elementlibrary_sync_element(DoliDB $db, User $user, stdClass $model, DigiriskElement $element): int
+{
+    if ((string) $element->label === (string) $model->label && (string) $element->description === (string) $model->description) {
+        return 0;
+    }
+
+    return digiboard_elementlibrary_in_entity($db, (int) $element->entity, function () use ($user, $model, $element) {
+        $element->label       = (string) $model->label;
+        $element->description = (string) $model->description;
+        if ($element->update($user) <= 0) {
+            setEventMessages($element->error, $element->errors, 'errors');
+            return -1;
+        }
+
+        return 1;
+    });
+}
+
+/**
+ * Create the GP/UT of a model in an entity, last of its parent
+ *
+ * @param  DoliDB   $db       Database handler
+ * @param  User     $user     User applying the library
+ * @param  stdClass $model    GP/UT model
+ * @param  int      $entity   Entity
+ * @param  int      $parentId Groupment of the entity to create it under, 0 for the root
+ * @return int                ID of the GP/UT, < 0 on error
+ */
+function digiboard_elementlibrary_create_element(DoliDB $db, User $user, stdClass $model, int $entity, int $parentId): int
+{
+    $sql   = 'SELECT MAX(ranks) AS ranks FROM ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement';
+    $sql  .= ' WHERE entity = ' . $entity . ' AND fk_parent = ' . $parentId;
+    $resql = $db->query($sql);
+    $obj   = $resql ? $db->fetch_object($resql) : null;
+    $ranks = $obj ? (int) $obj->ranks + 1 : 1;
+
+    return digiboard_elementlibrary_in_entity($db, $entity, function () use ($db, $user, $model, $entity, $parentId, $ranks) {
+        $element                   = new DigiriskElement($db);
+        $element->entity           = $entity;
+        $element->element_type     = (string) $model->element_type;
+        $element->label            = (string) $model->label;
+        $element->description      = (string) $model->description;
+        $element->fk_parent        = $parentId;
+        $element->ranks            = $ranks;
+        $element->show_in_selector = 1;
+
+        $result = $element->create($user);
+        if ($result <= 0) {
+            setEventMessages($element->error, $element->errors, 'errors');
+            return -1;
+        }
+
+        return $result;
+    });
+}
+
+/**
+ * Apply the risk models of a GP/UT model to one of its GP/UT, with the mechanism of #149, and withdraw from it the
+ * shared risks imported from the risks those models came from: their copy now stands in for them
+ *
+ * @param  DoliDB                           $db         Database handler
+ * @param  User                             $user       User applying the library
+ * @param  stdClass                         $model      GP/UT model
+ * @param  int                              $entity     Entity of the GP/UT
+ * @param  int                              $elementId  GP/UT
+ * @param  array<int, stdClass>             $riskModels Risk models of the library, from digiboard_risklibrary_fetch_all()
+ * @param  array<int, array<int, stdClass>> $riskLinks  Applications of the risk models, from digiboard_risklibrary_fetch_links()
+ * @return array{applied: int, unshared: int, errors: int} Risks created or restored, shared imports withdrawn, errors
+ */
+function digiboard_elementlibrary_apply_risks(DoliDB $db, User $user, stdClass $model, int $entity, int $elementId, array $riskModels, array $riskLinks): array
+{
+    $counts = ['applied' => 0, 'unshared' => 0, 'errors' => 0];
+
+    foreach ($model->risks as $riskModelId => $sourceRisk) {
+        if (!isset($riskModels[$riskModelId])) {
+            continue;
+        }
+
+        $link = $riskLinks[$riskModelId][$elementId] ?? null;
+        if (!$link || !$link->applied || $link->risk_ref === '' || $link->risk_status == Risk::STATUS_ARCHIVED) {
+            if (digiboard_risklibrary_apply($db, $user, $riskModels[$riskModelId], $entity, $elementId, $link) <= 0) {
+                $counts['errors']++;
+                continue;
+            }
+            $counts['applied']++;
+        }
+
+        if ($sourceRisk > 0) {
+            $sql  = 'DELETE FROM ' . MAIN_DB_PREFIX . "element_element WHERE sourcetype = 'digiriskdolibarr_risk' AND fk_source = " . (int) $sourceRisk;
+            $sql .= " AND targettype = 'digiriskdolibarr_digiriskelement' AND fk_target = " . $elementId;
+            $resql = $db->query($sql);
+            if ($resql) {
+                $counts['unshared'] += (int) $db->affected_rows($resql);
+            }
+        }
+    }
+
+    return $counts;
+}
+
+/**
+ * Withdraw risk models from a GP/UT: their risks are archived there, as #149 does
+ *
+ * @param  DoliDB                           $db           Database handler
+ * @param  User                             $user         User applying the library
+ * @param  array<int>                       $riskModelIds Risk models to withdraw
+ * @param  int                              $elementId    GP/UT
+ * @param  array<int, array<int, stdClass>> $riskLinks    Applications of the risk models, from digiboard_risklibrary_fetch_links()
+ * @return int                                            Risks archived, < 0 on error
+ */
+function digiboard_elementlibrary_withdraw_risks(DoliDB $db, User $user, array $riskModelIds, int $elementId, array $riskLinks): int
+{
+    $withdrawn = 0;
+    foreach ($riskModelIds as $riskModelId) {
+        $link = $riskLinks[$riskModelId][$elementId] ?? null;
+        if ($link && $link->applied) {
+            if (digiboard_risklibrary_withdraw($db, $user, $link) <= 0) {
+                return -1;
+            }
+            $withdrawn++;
+        }
+    }
+
+    return $withdrawn;
+}
+
+/**
+ * Link a GP/UT model to an entity: create its GP/UT there or bind an existing one, impose its label, apply its risks
+ *
+ * A GP/UT created before and withdrawn since is restored rather than created again.
+ *
+ * @param  DoliDB                           $db         Database handler
+ * @param  User                             $user       User applying the library
+ * @param  stdClass                         $model      GP/UT model
+ * @param  int                              $entity     Entity
+ * @param  string                           $mode       'create' or 'bind'
+ * @param  int                              $target     Parent groupment for 'create' (0 = root), GP/UT to bind for 'bind'
+ * @param  stdClass|null                    $link       Former link of the model in the entity, from digiboard_elementlibrary_fetch_links()
+ * @param  array<int, stdClass>             $riskModels Risk models of the library
+ * @param  array<int, array<int, stdClass>> $riskLinks  Applications of the risk models
+ * @return array{result: int, unshared: int}            result 1 if OK, < 0 on error with the error in the messages
+ */
+function digiboard_elementlibrary_apply(DoliDB $db, User $user, stdClass $model, int $entity, string $mode, int $target, ?stdClass $link, array $riskModels, array $riskLinks): array
+{
+    global $conf, $langs;
+
+    dol_include_once('/digiriskdolibarr/class/digiriskelement.class.php');
+    dol_include_once('/digiriskdolibarr/class/riskanalysis/risk.class.php');
+
+    $element = new DigiriskElement($db);
+    $origin  = $mode === 'bind' ? 'bound' : 'created';
+
+    if ($mode === 'bind') {
+        if ($element->fetch($target) <= 0 || (int) $element->entity !== $entity || (int) $element->status !== DigiriskElement::STATUS_VALIDATED || $element->element_type !== $model->element_type) {
+            setEventMessages($langs->trans('ElementLibraryBindNotFound', $target), null, 'errors');
+            return ['result' => -1, 'unshared' => 0];
+        }
+    } elseif ($link && $link->origin === 'created' && $link->ref !== '' && $element->fetch($link->fk_element) > 0 && (int) $element->status === DigiriskElement::STATUS_ARCHIVED) {
+        // Withdrawn before: the same GP/UT comes back, with its risks, where it is asked for now
+        $result = digiboard_elementlibrary_in_entity($db, $entity, function () use ($user, $element, $target) {
+            if ($element->unarchive($user) <= 0) {
+                return -1;
+            }
+            if ((int) $element->fk_parent !== $target) {
+                $element->fk_parent = $target;
+                return $element->update($user);
+            }
+
+            return 1;
+        });
+        if ($result <= 0) {
+            setEventMessages($element->error, $element->errors, 'errors');
+            return ['result' => -1, 'unshared' => 0];
+        }
+    } else {
+        $elementId = digiboard_elementlibrary_create_element($db, $user, $model, $entity, $target);
+        if ($elementId <= 0 || $element->fetch($elementId) <= 0) {
+            return ['result' => -1, 'unshared' => 0];
+        }
+    }
+
+    if (digiboard_elementlibrary_sync_element($db, $user, $model, $element) < 0) {
+        return ['result' => -1, 'unshared' => 0];
+    }
+
+    // The link: a GP/UT belongs to one model, a former link of the same GP/UT to another model goes
+    $db->query('DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element WHERE fk_element = ' . (int) $element->id . ' AND fk_elementlibrary <> ' . (int) $model->rowid);
+    if ($link && $link->fk_element !== (int) $element->id) {
+        $db->query('DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element WHERE rowid = ' . (int) $link->rowid);
+        $link = null;
+    }
+    if ($link) {
+        $sql  = 'UPDATE ' . MAIN_DB_PREFIX . "digiboard_elementlibrary_element SET applied = 1, origin = '" . $origin . "',";
+        $sql .= " date_sync = '" . $db->idate(dol_now()) . "', fk_user_modif = " . (int) $user->id . ' WHERE rowid = ' . (int) $link->rowid;
+    } else {
+        $sql  = 'INSERT INTO ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element (entity, date_creation, fk_elementlibrary, element_entity, fk_element, origin, applied, date_sync, fk_user_creat)';
+        $sql .= ' VALUES (' . (int) $conf->entity . ", '" . $db->idate(dol_now()) . "', " . (int) $model->rowid . ', ' . $entity . ', ' . (int) $element->id . ", '" . $origin . "', 1, '" . $db->idate(dol_now()) . "', " . (int) $user->id . ')';
+    }
+    if (!$db->query($sql)) {
+        setEventMessages($db->lasterror(), null, 'errors');
+        return ['result' => -1, 'unshared' => 0];
+    }
+
+    $counts = digiboard_elementlibrary_apply_risks($db, $user, $model, $entity, (int) $element->id, $riskModels, $riskLinks);
+
+    return ['result' => $counts['errors'] > 0 ? -1 : 1, 'unshared' => $counts['unshared']];
+}
+
+/**
+ * Withdraw a GP/UT model from an entity: its risks are archived; the GP/UT it created is archived too and kept to be
+ * restored, the GP/UT it bound stays, only detached
+ *
+ * @param  DoliDB                           $db        Database handler
+ * @param  User                             $user      User applying the library
+ * @param  stdClass                         $model     GP/UT model
+ * @param  stdClass                         $link      Link of the model in the entity
+ * @param  array<int, array<int, stdClass>> $riskLinks Applications of the risk models
+ * @return int                                         1 if OK, < 0 on error
+ */
+function digiboard_elementlibrary_withdraw(DoliDB $db, User $user, stdClass $model, stdClass $link, array $riskLinks): int
+{
+    dol_include_once('/digiriskdolibarr/class/digiriskelement.class.php');
+    dol_include_once('/digiriskdolibarr/class/riskanalysis/risk.class.php');
+
+    if (digiboard_elementlibrary_withdraw_risks($db, $user, array_keys($model->risks), $link->fk_element, $riskLinks) < 0) {
+        return -1;
+    }
+
+    $element = new DigiriskElement($db);
+    if ($link->origin === 'created' && $element->fetch($link->fk_element) > 0 && (int) $element->status === DigiriskElement::STATUS_VALIDATED) {
+        $result = digiboard_elementlibrary_in_entity($db, (int) $element->entity, function () use ($user, $element) {
+            return $element->archive($user);
+        });
+        if ($result <= 0) {
+            setEventMessages($element->error, $element->errors, 'errors');
+            return -1;
+        }
+    }
+
+    return $db->query('UPDATE ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element SET applied = 0, fk_user_modif = ' . (int) $user->id . ' WHERE rowid = ' . (int) $link->rowid) ? 1 : -1;
+}
+
+/**
+ * Report a change of a GP/UT model on all its GP/UT: label and description, risk models added and withdrawn
+ *
+ * @param  DoliDB     $db           Database handler
+ * @param  User       $user         User changing the model
+ * @param  stdClass   $model        Model as saved, with its risk models
+ * @param  array<int> $removedRisks Risk models the model no longer carries
+ * @return array{updated: int, errors: int} GP/UT updated, GP/UT in error
+ */
+function digiboard_elementlibrary_propagate(DoliDB $db, User $user, stdClass $model, array $removedRisks): array
+{
+    dol_include_once('/digiriskdolibarr/class/digiriskelement.class.php');
+    dol_include_once('/digiriskdolibarr/class/riskanalysis/risk.class.php');
+    dol_include_once('/digiriskdolibarr/class/riskanalysis/riskassessment.class.php');
+
+    $counts     = ['updated' => 0, 'errors' => 0];
+    $riskModels = digiboard_risklibrary_fetch_all($db);
+    $riskLinks  = digiboard_risklibrary_fetch_links($db);
+
+    foreach (digiboard_elementlibrary_fetch_links($db)[(int) $model->rowid] ?? [] as $link) {
+        $element = new DigiriskElement($db);
+        if (!$link->applied || $element->fetch($link->fk_element) <= 0 || (int) $element->status !== DigiriskElement::STATUS_VALIDATED) {
+            continue;
+        }
+
+        $changed = digiboard_elementlibrary_sync_element($db, $user, $model, $element);
+        $risks   = digiboard_elementlibrary_apply_risks($db, $user, $model, (int) $element->entity, (int) $element->id, $riskModels, $riskLinks);
+        $removed = digiboard_elementlibrary_withdraw_risks($db, $user, $removedRisks, (int) $element->id, $riskLinks);
+        if ($changed < 0 || $risks['errors'] > 0 || $removed < 0) {
+            $counts['errors']++;
+            continue;
+        }
+
+        $db->query('UPDATE ' . MAIN_DB_PREFIX . "digiboard_elementlibrary_element SET date_sync = '" . $db->idate(dol_now()) . "' WHERE rowid = " . (int) $link->rowid);
+        $counts['updated'] += ($changed + $risks['applied'] + $risks['unshared'] + $removed) > 0 ? 1 : 0;
+    }
+
+    return $counts;
+}
+
+/**
+ * Save a GP/UT model with its risk models and report its change on all its GP/UT
+ *
+ * @param  DoliDB          $db       Database handler
+ * @param  User            $user     User saving the model
+ * @param  stdClass|null   $previous Model to update, null to create one
+ * @param  array{ref: string, element_type: string, label: string, description: string, source_entity?: int, fk_source_element?: int} $values Values
+ * @param  array<int, int> $risks    Risk models it must carry, source risk (0 if none) by risk model ID
+ * @return array{id: int, updated: int, errors: int} ID of the model (<= 0 on error), GP/UT updated, GP/UT in error
+ */
+function digiboard_elementlibrary_save_and_propagate(DoliDB $db, User $user, ?stdClass $previous, array $values, array $risks): array
+{
+    $values['description'] = str_replace(["\r\n", "\r"], "\n", $values['description']);
+
+    $db->begin();
+    $modelId = digiboard_elementlibrary_save($db, $user, $previous, $values);
+    $plan    = $modelId > 0 ? digiboard_elementlibrary_save_risks($db, $modelId, $previous ? $previous->risks : [], $risks) : -1;
+    if (!is_array($plan)) {
+        $db->rollback();
+        return ['id' => -1, 'updated' => 0, 'errors' => 0];
+    }
+    $db->commit();
+
+    $changed = !empty($plan['added']) || !empty($plan['removed']) || ($previous && ((string) $values['label'] !== (string) $previous->label || (string) $values['description'] !== (string) $previous->description));
+    if (!$previous || !$changed) {
+        return ['id' => $modelId, 'updated' => 0, 'errors' => 0];
+    }
+
+    $model = digiboard_elementlibrary_fetch_all($db)[$modelId];
+
+    return ['id' => $modelId] + digiboard_elementlibrary_propagate($db, $user, $model, $plan['removed']);
+}
+
+/**
+ * Check the values of a GP/UT model before saving it
+ *
+ * @param  array<int, stdClass> $models  GP/UT models, to keep the codes unique
+ * @param  int                  $modelId Model being updated, 0 for a new one
+ * @param  array{ref: string, element_type: string, label: string, description: string} $values Values
+ * @return array<string>                 Errors, translated
+ */
+function digiboard_elementlibrary_check(array $models, int $modelId, array $values): array
+{
+    global $langs;
+
+    $errors = [];
+    if ($values['ref'] === '') {
+        $errors[] = $langs->trans('ErrorFieldRequired', $langs->transnoentities('RiskLibrarySharedCode'));
+    }
+    foreach ($models as $model) {
+        if ($model->rowid !== $modelId && strcasecmp($model->ref, $values['ref']) === 0) {
+            $errors[] = $langs->trans('RiskLibrarySharedCodeUsed', $values['ref']);
+        }
+    }
+    if ($values['label'] === '') {
+        $errors[] = $langs->trans('ErrorFieldRequired', $langs->transnoentities('Label'));
+    }
+    if (!in_array($values['element_type'], ['groupment', 'workunit'], true)) {
+        $errors[] = $langs->trans('ErrorFieldRequired', $langs->transnoentities('ElementLibraryType'));
+    }
+
+    return $errors;
+}
+
+/**
+ * Import the GP/UT under a groupment of any entity as GP/UT models, their risks as risk models of #149
+ *
+ * Each GP/UT right under the groupment gives a model of the same type, label and description; each of its active risks a
+ * risk model with its category, description, cotation (brought back to its level) and the labels of its tasks as action
+ * plan. A GP/UT or a risk imported before updates its model, and the change goes everywhere. The model remembers the
+ * GP/UT and the risks it came from: the GP/UT that imported their shared risks are then proposed for binding.
+ *
+ * @param  DoliDB                           $db          Database handler
+ * @param  User                             $user        User importing
+ * @param  int                              $groupmentId Groupment whose children are imported
+ * @param  array<int, array<string, mixed>> $categories  Danger categories
+ * @return array{models: int, risks: int, errors: array<string>} GP/UT models created or updated, risk models, errors
+ */
+function digiboard_elementlibrary_import_groupment(DoliDB $db, User $user, int $groupmentId, array $categories): array
+{
+    global $langs;
+
+    dol_include_once('/digiriskdolibarr/class/digiriskelement.class.php');
+
+    $report    = ['models' => 0, 'risks' => 0, 'errors' => []];
+    $groupment = new DigiriskElement($db);
+    if ($groupment->fetch($groupmentId) <= 0 || $groupment->element_type !== 'groupment') {
+        $report['errors'][] = $langs->trans('ErrorRecordNotFound');
+        return $report;
+    }
+    $entity = (int) $groupment->entity;
+    $prefix = 'E' . $entity . '-';
+
+    $children = [];
+    $sql      = 'SELECT rowid, ref, label, description, element_type FROM ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement';
+    $sql     .= ' WHERE fk_parent = ' . (int) $groupment->id . ' AND entity = ' . $entity . ' AND status = 1 ORDER BY ranks ASC, rowid ASC';
+    $resql    = $db->query($sql);
+    while ($resql && ($obj = $db->fetch_object($resql))) {
+        $children[(int) $obj->rowid] = $obj;
+    }
+    if (empty($children)) {
+        return $report;
+    }
+
+    // Their active risks, with the cotation of their current assessment and the labels of their tasks
+    $risks = [];
+    $sql   = 'SELECT r.rowid, r.ref, r.fk_element, r.category, r.description, ra.cotation FROM ' . MAIN_DB_PREFIX . 'digiriskdolibarr_risk r';
+    $sql  .= ' LEFT JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_riskassessment ra ON ra.fk_risk = r.rowid AND ra.status = 1';
+    $sql  .= " WHERE r.fk_element IN (" . implode(',', array_keys($children)) . ") AND r.status = 1 AND r.type = 'risk'";
+    $sql  .= ' ORDER BY r.rowid ASC';
+    $resql = $db->query($sql);
+    while ($resql && ($obj = $db->fetch_object($resql))) {
+        $obj->tasks                 = [];
+        $risks[(int) $obj->rowid] = $obj;
+    }
+    if (!empty($risks)) {
+        $sql   = 'SELECT t.label, ef.fk_risk FROM ' . MAIN_DB_PREFIX . 'projet_task t';
+        $sql  .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'projet_task_extrafields ef ON ef.fk_object = t.rowid';
+        $sql  .= ' WHERE ef.fk_risk IN (' . implode(',', array_keys($risks)) . ') ORDER BY t.rowid ASC';
+        $resql = $db->query($sql);
+        while ($resql && ($obj = $db->fetch_object($resql))) {
+            $risks[(int) $obj->fk_risk]->tasks[] = dol_trunc(trim((string) $obj->label), 255, 'right', 'UTF-8', 1);
+        }
+    }
+
+    // The risk models, created or updated by their code
+    $riskModels = digiboard_risklibrary_fetch_all($db);
+    $byRef      = [];
+    foreach ($riskModels as $riskModel) {
+        $byRef[dol_strtolower($riskModel->ref)] = $riskModel;
+    }
+    $riskModelOf = [];
+    foreach ($risks as $riskId => $risk) {
+        $description = trim(dol_string_nohtmltag((string) $risk->description, 0));
+        $firstLine   = trim((string) strtok($description, "\n"));
+        $category    = (int) $risk->category;
+        $values      = [
+            'ref'         => $prefix . $risk->ref,
+            'label'       => dol_trunc($firstLine !== '' ? $firstLine : (string) ($categories[$category]['name'] ?? $risk->ref), 120, 'right', 'UTF-8', 1),
+            'category'    => $category,
+            'description' => $description,
+            'cotation'    => digiboard_risklibrary_cotation_level((int) $risk->cotation),
+        ];
+        $previous = $byRef[dol_strtolower($values['ref'])] ?? null;
+
+        // The action plan follows the tasks of the risk: a task of the same label keeps its action
+        $wanted       = array_values(array_unique(array_filter($risk->tasks)));
+        $actionLabels = [];
+        foreach ($previous ? $previous->actions : [] as $actionId => $action) {
+            $index                   = array_search($action->label, $wanted, true);
+            $actionLabels[$actionId] = $index === false ? '' : $action->label;
+            if ($index !== false) {
+                unset($wanted[$index]);
+            }
+        }
+
+        $errors = digiboard_risklibrary_check($riskModels, $categories, $previous ? $previous->rowid : 0, $values);
+        if (!empty($errors)) {
+            $report['errors'][] = $risk->ref . ' : ' . implode(', ', $errors);
+            continue;
+        }
+        $result = digiboard_risklibrary_save_and_propagate($db, $user, $previous, $values, $actionLabels, array_values($wanted));
+        if ($result['id'] <= 0) {
+            $report['errors'][] = $risk->ref . ' : ' . $db->lasterror();
+            continue;
+        }
+        $riskModelOf[$riskId] = $result['id'];
+        $report['risks']++;
+    }
+
+    // The GP/UT models, found again by the GP/UT they came from, else by their code
+    $models = digiboard_elementlibrary_fetch_all($db);
+    foreach ($children as $childId => $child) {
+        $previous = null;
+        foreach ($models as $model) {
+            if ($model->fk_source_element === $childId || strcasecmp($model->ref, $prefix . $child->ref) === 0) {
+                $previous = $model;
+                break;
+            }
+        }
+
+        $wantedRisks = [];
+        foreach ($risks as $riskId => $risk) {
+            if ((int) $risk->fk_element === $childId && isset($riskModelOf[$riskId])) {
+                $wantedRisks[$riskModelOf[$riskId]] = $riskId;
+            }
+        }
+        // A model imported again keeps the risk models added to it by hand
+        foreach ($previous ? $previous->risks : [] as $riskModelId => $sourceRisk) {
+            if (!isset($wantedRisks[$riskModelId]) && ($sourceRisk <= 0 || !isset($risks[$sourceRisk]))) {
+                $wantedRisks[$riskModelId] = $sourceRisk;
+            }
+        }
+
+        $values = [
+            'ref'               => $previous ? $previous->ref : $prefix . $child->ref,
+            'element_type'      => (string) $child->element_type,
+            'label'             => (string) $child->label,
+            'description'       => (string) $child->description,
+            'source_entity'     => $entity,
+            'fk_source_element' => $childId,
+        ];
+        $result = digiboard_elementlibrary_save_and_propagate($db, $user, $previous, $values, $wantedRisks);
+        if ($result['id'] <= 0) {
+            $report['errors'][] = $child->ref . ' : ' . $db->lasterror();
+            continue;
+        }
+        $report['models']++;
+    }
+
+    return $report;
+}
