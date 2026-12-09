@@ -1,0 +1,423 @@
+@use 'tokens' as *;
+
+/* DigiBoard modern theme: shared risk library (view/risklibrary.php). The page reuses the cards, pills, tags and
+   buttons of the simplified risk list (_risk-list.scss); this file holds what is its own: the toolbar with the import,
+   the form of a model with its action plan, and the application of a model to the GP/UT of every entity. */
+
+#{$dgb-scope} {
+  .digiboard-risklibrary-intro {
+    max-width: 980px;
+    margin: -6px 0 16px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: $dgb-muted;
+  }
+
+  /* ---- Toolbar: search on the left, import of a library on the right ---- */
+
+  .digiboard-risklibrary-toolbar {
+    justify-content: space-between;
+
+    form {
+      margin: 0;
+    }
+  }
+
+  .digiboard-risklibrary-import {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-left: 16px;
+    border-left: 1px solid $dgb-border-soft;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: $dgb-text-soft;
+
+    input[type="file"] {
+      max-width: 250px;
+      font-size: 12px;
+      color: $dgb-muted;
+
+      &::file-selector-button {
+        margin-right: 8px;
+        padding: 6px 10px;
+        border: 1px solid $dgb-border-strong;
+        border-radius: $dgb-radius-sm;
+        background: $dgb-surface;
+        color: $dgb-text-soft;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    }
+
+    .button {
+      margin: 0 !important;
+    }
+  }
+
+  /* ---- Form of a model ---- */
+
+  .digiboard-risklibrary-form {
+    margin-bottom: 16px;
+    padding: 16px 18px;
+    @include dgb-card;
+    border-color: $dgb-primary-line;
+    box-shadow: $dgb-ring;
+  }
+
+  .digiboard-risklibrary-form-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+    font-size: 15px;
+    font-weight: 700;
+    color: $dgb-text;
+
+    .fas {
+      color: $dgb-primary;
+    }
+  }
+
+  .digiboard-risklibrary-fields {
+    display: grid;
+    grid-template-columns: 150px minmax(200px, 2fr) minmax(220px, 2fr) minmax(170px, 1fr);
+    gap: 12px 14px;
+  }
+
+  .digiboard-risklibrary-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+
+    > label {
+      @include dgb-label;
+    }
+
+    input[type="text"],
+    textarea,
+    select,
+    .select2-container {
+      box-sizing: border-box;
+      width: 100% !important;
+      max-width: none;
+    }
+
+    &.is-wide {
+      grid-column: 1 / -1;
+    }
+  }
+
+  /* The action plan: one line per action, its label editable in place */
+  .digiboard-risklibrary-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .digiboard-risklibrary-action-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px 5px 10px;
+    border: 1px solid $dgb-border;
+    border-radius: $dgb-radius;
+    background: $dgb-surface-soft;
+
+    > .far {
+      color: $dgb-faint;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      min-width: 0;
+    }
+
+    /* Emptied: the action is withdrawn on save, its label shown struck through */
+    &.is-removed {
+      border-style: dashed;
+      border-color: $dgb-danger-line;
+      background: $dgb-danger-soft;
+
+      input[type="text"]::placeholder {
+        color: $dgb-danger-text;
+        text-decoration: line-through;
+        opacity: 1;
+      }
+    }
+  }
+
+  .digiboard-risklibrary-action-add {
+    align-self: flex-start;
+    cursor: pointer;
+  }
+
+  .digiboard-risklibrary-hint {
+    font-size: 12px;
+    line-height: 1.5;
+    color: $dgb-muted;
+  }
+
+  .digiboard-risklibrary-form-help {
+    margin-top: 14px;
+    padding: 8px 12px;
+    border: 1px solid $dgb-primary-line;
+    border-radius: $dgb-radius;
+    background: $dgb-primary-soft;
+    color: $dgb-primary-strong;
+    font-size: 12.5px;
+
+    .fas {
+      margin-right: 6px;
+    }
+  }
+
+  .digiboard-risklibrary-form-footer {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid $dgb-border-soft;
+
+    .button {
+      margin: 0 !important;
+    }
+  }
+
+  @media (max-width: 1100px) {
+    .digiboard-risklibrary-fields {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .digiboard-risklibrary-import {
+      padding-left: 0;
+      border-left: none;
+    }
+  }
+
+  /* ---- List of the models ---- */
+
+  .digiboard-risklibrary-col-cotation {
+    width: 150px;
+  }
+
+  .digiboard-risklibrary-col-plan {
+    min-width: 220px;
+  }
+
+  .digiboard-risklibrary-col-application {
+    width: 130px;
+  }
+
+  .digiboard-risklibrary-col-buttons {
+    width: 1%;
+  }
+
+  .digiboard-risklibrary-description {
+    margin-top: 3px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: $dgb-text-soft;
+  }
+
+  /* An action of a model: no ref nor progress yet, those belong to the task of each GP/UT */
+  .digiboard-risklibrary-plan-item {
+    padding: 6px 10px;
+  }
+
+  .digiboard-risklibrary-application {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .digiboard-risklibrary-buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .notion-action-btn {
+    &.is-icon {
+      padding: 6px 9px;
+    }
+
+    &.is-primary {
+      border-color: $dgb-primary-line;
+      background: $dgb-primary-soft;
+      color: $dgb-primary-strong;
+    }
+
+    &.is-danger:hover {
+      border-color: $dgb-danger-line;
+      background: $dgb-danger-soft;
+      color: $dgb-danger-text;
+    }
+  }
+
+  /* The model being applied, below the list */
+  .notion-table > tbody > tr.is-selected > td {
+    background: $dgb-primary-soft;
+  }
+
+  .notion-table > tbody > tr.is-selected > td:first-child {
+    box-shadow: inset 3px 0 0 $dgb-primary;
+  }
+
+  .notion-status-pill.is-small {
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+
+  /* ---- Application of a model to the GP/UT of every entity ---- */
+
+  .digiboard-risklibrary-assign {
+    margin-top: 20px;
+    padding: 16px 18px 0;
+    @include dgb-card;
+  }
+
+  .digiboard-risklibrary-assign-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    margin-bottom: 6px;
+
+    input[type="search"] {
+      width: 280px;
+      max-width: 100%;
+    }
+  }
+
+  .digiboard-risklibrary-entity {
+    margin-top: 8px;
+    border: 1px solid $dgb-border;
+    border-radius: $dgb-radius;
+    background: $dgb-surface;
+    overflow: hidden;
+
+    > summary {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: $dgb-surface-soft;
+      font-weight: 700;
+      color: $dgb-text;
+      list-style: none;
+      cursor: pointer;
+
+      &::-webkit-details-marker {
+        display: none;
+      }
+
+      .digiboard-risklibrary-chevron {
+        font-size: 10px;
+        color: $dgb-faint;
+        transition: transform $dgb-transition;
+      }
+
+      .notion-tag {
+        margin-left: auto;
+      }
+    }
+
+    &[open] > summary {
+      border-bottom: 1px solid $dgb-border-soft;
+
+      .digiboard-risklibrary-chevron {
+        transform: rotate(90deg);
+      }
+    }
+  }
+
+  .digiboard-risklibrary-elements {
+    padding: 6px 8px 8px;
+  }
+
+  /* A GP/UT, indented by its depth in the tree */
+  .digiboard-risklibrary-element {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-height: 30px;
+    padding: 2px 8px 2px calc(8px + var(--depth, 0) * 22px);
+    border-radius: $dgb-radius-sm;
+    font-size: 13px;
+
+    &:hover {
+      background: $dgb-surface-soft;
+    }
+
+    > label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+
+    &.is-applied .digiboard-risklibrary-element-name {
+      font-weight: 600;
+    }
+
+    .notion-badge-ref {
+      font-size: 12px;
+    }
+  }
+
+  .digiboard-risklibrary-checkall {
+    margin-bottom: 4px;
+    padding-bottom: 6px;
+    border-bottom: 1px dashed $dgb-border-soft;
+    border-radius: 0;
+    color: $dgb-muted;
+    font-size: 12px;
+  }
+
+  .digiboard-risklibrary-icon-groupment {
+    color: $dgb-warning-text;
+  }
+
+  .digiboard-risklibrary-icon-workunit {
+    color: $dgb-success-text;
+  }
+
+  .digiboard-risklibrary-missing {
+    font-size: 12px;
+    font-weight: 600;
+    color: $dgb-danger-text;
+  }
+
+  /* Save bar, kept in sight down a long list of entities */
+  .digiboard-risklibrary-assign-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 14px;
+    margin: 14px -18px 0;
+    padding: 12px 18px;
+    border-top: 1px solid $dgb-border;
+    border-radius: 0 0 $dgb-radius-lg $dgb-radius-lg;
+    background: $dgb-surface;
+
+    .button {
+      margin: 0 !important;
+    }
+  }
+
+  .digiboard-risklibrary-checked-count {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: $dgb-text-soft;
+  }
+}

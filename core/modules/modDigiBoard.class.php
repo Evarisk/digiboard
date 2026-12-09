@@ -330,7 +330,7 @@ class modDigiBoard extends DolibarrModules
         $this->menu[$r++] = [
             'fk_menu'  => 'fk_mainmenu=digiboard',
             'type'     => 'left',
-            'titre'    => '<i class="fas fa-book pictofixedwidth" style="padding-right: 4px;"></i>' . $langs->transnoentities('SharedRiskLibrary'),
+            'titre'    => '<i class="fas fa-book pictofixedwidth" style="padding-right: 4px;"></i>' . $langs->transnoentities('SharedRiskLibraryMenu'),
             'mainmenu' => 'digiboard',
             'leftmenu' => 'digiboardsharedrisklibrary',
             'url'      => '/digiboard/view/risklibrary.php',

@@ -23,8 +23,10 @@
  *          created from the model: the risk lists, the DU, the statistics read it like any other risk. A change of
  *          the model is applied to every risk created from it.
  *
- * Tables: llx_digiboard_risklibrary (the models, in the entity that manages the library) and
- * llx_digiboard_risklibrary_element (the application of a model to a GP/UT of any entity, with the risk created there).
+ * Tables: llx_digiboard_risklibrary (the models, in the entity that manages the library),
+ * llx_digiboard_risklibrary_action (the action plan of a model), llx_digiboard_risklibrary_element (the application of
+ * a model to a GP/UT of any entity, with the risk created there) and llx_digiboard_risklibrary_task (the task created
+ * for an action on each of these risks).
  */
 
 /**
@@ -100,38 +102,118 @@ function digiboard_risklibrary_categories(): array
 }
 
 /**
- * Picto of a danger category
+ * Picto of a danger category, as the simplified risk list shows it
  *
  * @param  array<int, array<string, mixed>> $categories Categories, from digiboard_risklibrary_categories()
  * @param  int                              $category   Position of the category
- * @return string                                       HTML of the picto followed by the name of the category
+ * @return string                                       HTML of the picto, a warning sign when the category has none
  */
-function digiboard_risklibrary_category_html(array $categories, int $category): string
+function digiboard_risklibrary_category_picto(array $categories, int $category): string
 {
-    if (!isset($categories[$category])) {
-        return '';
+    $name = (string) ($categories[$category]['name'] ?? '');
+    if (empty($categories[$category]['thumbnail_name'])) {
+        return '<i class="fas fa-exclamation-triangle notion-category-fallback" title="' . dol_escape_htmltag($name) . '"></i>';
     }
 
-    $name = (string) $categories[$category]['name'];
-    $out  = '';
-    if (!empty($categories[$category]['thumbnail_name'])) {
-        $out .= '<img src="' . dol_buildpath('/digiriskdolibarr/img/categorieDangers/' . $categories[$category]['thumbnail_name'] . '.png', 1) . '" class="digiboard-risklibrary-picto" alt="" title="' . dol_escape_htmltag($name) . '"> ';
-    }
-
-    return $out . dol_escape_htmltag($name);
+    return '<img src="' . dol_buildpath('/digiriskdolibarr/img/categorieDangers/' . $categories[$category]['thumbnail_name'] . '.png', 1) . '" class="notion-category-picto" alt="' . dol_escape_htmltag($name) . '" title="' . dol_escape_htmltag($name) . '">';
 }
 
 /**
- * Return the models of the library of the current entity, by code
+ * Entities the user reaches, with their name, as Multicompany lists them in its entity selector
+ *
+ * getEntitiesList() of Multicompany loads each entity with all its constants: about ten seconds for a hundred entities.
+ * The same list of IDs is asked to its DAO without that loading, and the names are read in one query; an older or newer
+ * Multicompany that does not answer so falls back to getEntitiesList().
+ *
+ * @param  DoliDB             $db Database handler
+ * @return array<int, string>     Name of the entity, by ID; the current entity alone without Multicompany
+ */
+function digiboard_risklibrary_entities(DoliDB $db): array
+{
+    global $conf, $langs, $mc, $mysoc;
+
+    $entities = [];
+    if (isModEnabled('multicompany') && is_object($mc)) {
+        dol_include_once('/multicompany/class/dao_multicompany.class.php');
+        $ids = [];
+        if (class_exists('DaoMulticompany')) {
+            $dao = new DaoMulticompany($db);
+            // Logged-in list, active entities only, IDs only: what getEntitiesList(true, false, true) asks, unloaded
+            if ($dao->getEntities(true, false, true, false, true) > 0 && is_array($dao->entities)) {
+                $ids = array_filter(array_map('intval', $dao->entities));
+            }
+        }
+
+        if (!empty($ids)) {
+            $rows  = [];
+            $resql = $db->query('SELECT rowid, label, visible FROM ' . MAIN_DB_PREFIX . 'entity WHERE rowid IN (' . implode(',', $ids) . ')');
+            while ($resql && ($obj = $db->fetch_object($resql))) {
+                $rows[(int) $obj->rowid] = $obj;
+            }
+            // In the order of Multicompany, the templates left out and the hidden entities marked, as it does
+            foreach ($ids as $id) {
+                if (!isset($rows[$id]) || (int) $rows[$id]->visible === 2) {
+                    continue;
+                }
+                $entities[$id] = dol_html_entity_decode((string) $rows[$id]->label, ENT_QUOTES) . (empty($rows[$id]->visible) ? ' (' . $langs->transnoentities('Hidden') . ')' : '');
+            }
+        }
+
+        if (empty($entities)) {
+            $entities = $mc->getEntitiesList(true, false, true);
+        }
+    }
+    if (empty($entities)) {
+        $entities[(int) $conf->entity] = getDolGlobalString('MAIN_INFO_SOCIETE_NOM', $mysoc->name ?? '');
+    }
+
+    return $entities;
+}
+
+/**
+ * Return the actions of the action plans of the models of the current entity, in their order
+ *
+ * @param  DoliDB                           $db Database handler
+ * @return array<int, array<int, stdClass>>     Actions (rowid, label, position), by model ID then action ID
+ */
+function digiboard_risklibrary_fetch_actions(DoliDB $db): array
+{
+    global $conf;
+
+    $actions = [];
+
+    $sql  = 'SELECT rowid, fk_risklibrary, label, position FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_action';
+    $sql .= ' WHERE entity = ' . (int) $conf->entity;
+    $sql .= ' ORDER BY fk_risklibrary ASC, position ASC, rowid ASC';
+
+    $resql = $db->query($sql);
+    if (!$resql) {
+        dol_syslog(__FUNCTION__ . ': ' . $db->lasterror(), LOG_ERR);
+        return $actions;
+    }
+    while ($obj = $db->fetch_object($resql)) {
+        $obj->rowid    = (int) $obj->rowid;
+        $obj->position = (int) $obj->position;
+
+        $actions[(int) $obj->fk_risklibrary][$obj->rowid] = $obj;
+    }
+    $db->free($resql);
+
+    return $actions;
+}
+
+/**
+ * Return the models of the library of the current entity, by code, with their action plan
  *
  * @param  DoliDB               $db Database handler
- * @return array<int, stdClass>     Models (rowid, ref, label, category, description, cotation), by ID
+ * @return array<int, stdClass>     Models (rowid, ref, label, category, description, cotation, actions), by ID
  */
 function digiboard_risklibrary_fetch_all(DoliDB $db): array
 {
     global $conf;
 
-    $models = [];
+    $models  = [];
+    $actions = digiboard_risklibrary_fetch_actions($db);
 
     $sql  = 'SELECT rowid, ref, label, category, description, cotation FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary';
     $sql .= ' WHERE entity = ' . (int) $conf->entity;
@@ -147,6 +229,7 @@ function digiboard_risklibrary_fetch_all(DoliDB $db): array
         $obj->category    = (int) $obj->category;
         $obj->cotation    = (int) $obj->cotation;
         $obj->description = (string) $obj->description;
+        $obj->actions     = $actions[$obj->rowid] ?? [];
 
         $models[$obj->rowid] = $obj;
     }
@@ -350,8 +433,8 @@ function digiboard_risklibrary_save(DoliDB $db, User $user, ?stdClass $previous,
 }
 
 /**
- * Delete a model of the library with its applications: the risks created in the GP/UT stay, as risks of their own
- * that the library no longer updates
+ * Delete a model of the library with its applications and its action plan: the risks and the tasks created in the
+ * GP/UT stay, as risks and tasks of their own that the library no longer updates
  *
  * @param  DoliDB $db      Database handler
  * @param  int    $modelId Model to delete
@@ -363,16 +446,198 @@ function digiboard_risklibrary_delete(DoliDB $db, int $modelId): int
 
     $db->begin();
 
-    $sqlLinks = 'DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_element WHERE fk_risklibrary = ' . $modelId . ' AND entity = ' . (int) $conf->entity;
-    $sqlModel = 'DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary WHERE rowid = ' . $modelId . ' AND entity = ' . (int) $conf->entity;
-    if (!$db->query($sqlLinks) || !$db->query($sqlModel)) {
-        $db->rollback();
-        return -1;
+    $actionIds = 'SELECT rowid FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_action WHERE fk_risklibrary = ' . $modelId;
+    $queries   = [
+        'DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_task WHERE fk_action IN (' . $actionIds . ')',
+        'DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_action WHERE fk_risklibrary = ' . $modelId . ' AND entity = ' . (int) $conf->entity,
+        'DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_element WHERE fk_risklibrary = ' . $modelId . ' AND entity = ' . (int) $conf->entity,
+        'DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary WHERE rowid = ' . $modelId . ' AND entity = ' . (int) $conf->entity,
+    ];
+    foreach ($queries as $sql) {
+        if (!$db->query($sql)) {
+            $db->rollback();
+            return -1;
+        }
     }
 
     $db->commit();
 
     return 1;
+}
+
+/**
+ * Save the action plan of a model: labels changed in place, actions added at the end; the actions emptied are only
+ * returned, to be withdrawn from the risks before they go
+ *
+ * @param  DoliDB             $db        Database handler
+ * @param  User               $user      User saving the model
+ * @param  int                $modelId   Model
+ * @param  array<int, stdClass> $actions Current actions of the model, from digiboard_risklibrary_fetch_actions()
+ * @param  array<int, string> $labels    New label of each current action, by action ID; empty to remove the action
+ * @param  array<string>      $newLabels Labels of the actions to add
+ * @return array{changed: bool, removed: array<int>}|int Whether the plan changed and the actions to remove, < 0 on error
+ */
+function digiboard_risklibrary_save_actions(DoliDB $db, User $user, int $modelId, array $actions, array $labels, array $newLabels)
+{
+    global $conf;
+
+    $changed  = false;
+    $removed  = [];
+    $position = 0;
+    foreach ($actions as $actionId => $action) {
+        // The label fits its column, a long cell of an imported file included
+        $label = dol_trunc(trim((string) ($labels[$actionId] ?? $action->label)), 255, 'right', 'UTF-8', 1);
+        if ($label === '') {
+            $removed[] = (int) $actionId;
+            $changed   = true;
+            continue;
+        }
+        $position = max($position, (int) $action->position);
+        if ($label !== $action->label) {
+            $sql = 'UPDATE ' . MAIN_DB_PREFIX . "digiboard_risklibrary_action SET label = '" . $db->escape($label) . "', fk_user_modif = " . (int) $user->id . ' WHERE rowid = ' . (int) $actionId;
+            if (!$db->query($sql)) {
+                return -1;
+            }
+            $changed = true;
+        }
+    }
+
+    foreach ($newLabels as $label) {
+        $label = dol_trunc(trim((string) $label), 255, 'right', 'UTF-8', 1);
+        if ($label === '') {
+            continue;
+        }
+        $position++;
+        $sql  = 'INSERT INTO ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_action (entity, date_creation, fk_risklibrary, label, position, fk_user_creat)';
+        $sql .= ' VALUES (' . (int) $conf->entity . ", '" . $db->idate(dol_now()) . "', " . $modelId . ", '" . $db->escape($label) . "', " . $position . ', ' . (int) $user->id . ')';
+        if (!$db->query($sql)) {
+            return -1;
+        }
+        $changed = true;
+    }
+
+    return ['changed' => $changed, 'removed' => $removed];
+}
+
+/**
+ * Numbering module of the tasks in an entity
+ *
+ * @param  DoliDB $db     Database handler
+ * @param  int    $entity Entity
+ * @return object         Numbering module of the tasks
+ */
+function digiboard_risklibrary_task_numbering(DoliDB $db, int $entity): object
+{
+    static $cache = [];
+
+    if (!isset($cache[$entity])) {
+        $addon = digiboard_risklibrary_entity_const($db, 'PROJECT_TASK_ADDON', $entity) ?: getDolGlobalString('PROJECT_TASK_ADDON', 'mod_task_simple');
+        $addon = preg_replace('/[^a-z0-9_]/i', '', $addon);
+        require_once DOL_DOCUMENT_ROOT . '/core/modules/project/task/' . $addon . '.php';
+
+        $cache[$entity] = new $addon();
+    }
+
+    return $cache[$entity];
+}
+
+/**
+ * Bring the tasks of a risk in line with the action plan of its model: a task for each action, created if missing,
+ * renamed with its action; the task of an action removed goes if nobody worked on it yet, otherwise it stays as a task
+ * of the GP/UT. The progress of each task stays the GP/UT's own.
+ *
+ * @param  DoliDB     $db        Database handler
+ * @param  User       $user      User applying the library
+ * @param  stdClass   $model     Model, with its actions and the IDs of the actions removed (removed_actions)
+ * @param  Risk       $risk      Risk of the GP/UT, the session already in its entity
+ * @return int                   Number of tasks created, renamed or removed, < 0 on error
+ */
+function digiboard_risklibrary_sync_tasks(DoliDB $db, User $user, stdClass $model, Risk $risk): int
+{
+    global $conf, $langs;
+
+    require_once DOL_DOCUMENT_ROOT . '/projet/class/task.class.php';
+
+    $changed = 0;
+    $links   = [];
+
+    $sql  = 'SELECT l.rowid, l.fk_action, l.fk_task, t.rowid AS task_id, t.label FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_task l';
+    $sql .= ' LEFT JOIN ' . MAIN_DB_PREFIX . 'projet_task t ON t.rowid = l.fk_task';
+    $sql .= ' WHERE l.fk_risk = ' . (int) $risk->id;
+    $resql = $db->query($sql);
+    if (!$resql) {
+        return -1;
+    }
+    while ($obj = $db->fetch_object($resql)) {
+        $links[(int) $obj->fk_action] = $obj;
+    }
+    $db->free($resql);
+
+    foreach ($model->actions ?? [] as $actionId => $action) {
+        $link = $links[$actionId] ?? null;
+        if ($link && $link->task_id) {
+            if ((string) $link->label !== (string) $action->label) {
+                $task = new Task($db);
+                if ($task->fetch((int) $link->task_id) <= 0) {
+                    return -1;
+                }
+                $task->label = (string) $action->label;
+                if ($task->update($user) <= 0) {
+                    setEventMessages($task->error, $task->errors, 'errors');
+                    return -1;
+                }
+                $changed++;
+            }
+            continue;
+        }
+
+        // A task for the action, in the DU project of the risk, tied to the risk the way Digirisk ties its tasks
+        $task                                   = new Task($db);
+        $task->entity                           = (int) $risk->entity;
+        $task->ref                              = digiboard_risklibrary_task_numbering($db, (int) $risk->entity)->getNextValue(null, $task);
+        $task->label                            = (string) $action->label;
+        $task->description                      = $langs->transnoentities('RiskLibrarySharedTaskDescription', $model->ref . ' - ' . $model->label);
+        $task->fk_project                       = (int) $risk->fk_projet;
+        $task->fk_task_parent                   = 0;
+        $task->date_start                       = dol_now();
+        $task->array_options['options_fk_risk'] = (int) $risk->id;
+        $taskId = $task->create($user);
+        if ($taskId <= 0) {
+            setEventMessages($task->error, $task->errors, 'errors');
+            return -1;
+        }
+
+        $sql = $link
+            ? 'UPDATE ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_task SET fk_task = ' . (int) $taskId . ' WHERE rowid = ' . (int) $link->rowid
+            : 'INSERT INTO ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_task (entity, date_creation, fk_action, fk_risk, fk_task) VALUES (' . (int) $conf->entity . ", '" . $db->idate(dol_now()) . "', " . (int) $actionId . ', ' . (int) $risk->id . ', ' . (int) $taskId . ')';
+        if (!$db->query($sql)) {
+            return -1;
+        }
+        $changed++;
+    }
+
+    // Actions removed from the model: their task goes only if nothing was done on it
+    foreach ($model->removed_actions ?? [] as $actionId) {
+        $link = $links[$actionId] ?? null;
+        if (!$link) {
+            continue;
+        }
+        if ($link->task_id) {
+            $task = new Task($db);
+            if ($task->fetch((int) $link->task_id) > 0 && empty($task->progress) && (int) $task->hasTimeSpent() === 0) {
+                if ($task->delete($user) <= 0) {
+                    setEventMessages($task->error, $task->errors, 'errors');
+                    return -1;
+                }
+            }
+        }
+        if (!$db->query('DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_task WHERE rowid = ' . (int) $link->rowid)) {
+            return -1;
+        }
+        $changed++;
+    }
+
+    return $changed;
 }
 
 /**
@@ -441,7 +706,12 @@ function digiboard_risklibrary_sync_risk(DoliDB $db, User $user, stdClass $model
             $changed = 1;
         }
 
-        return $changed;
+        $tasks = digiboard_risklibrary_sync_tasks($db, $user, $model, $risk);
+        if ($tasks < 0) {
+            return -1;
+        }
+
+        return ($changed || $tasks > 0) ? 1 : 0;
     });
 }
 
@@ -507,7 +777,12 @@ function digiboard_risklibrary_apply(DoliDB $db, User $user, stdClass $model, in
                 return -1;
             }
 
-            return digiboard_risklibrary_assess($db, $user, $model, $risk, 'RiskLibrarySharedAssessmentCreated');
+            if (digiboard_risklibrary_assess($db, $user, $model, $risk, 'RiskLibrarySharedAssessmentCreated') <= 0) {
+                return -1;
+            }
+
+            // Its action plan: a task for each action of the model
+            return digiboard_risklibrary_sync_tasks($db, $user, $model, $risk) < 0 ? -1 : 1;
         });
         if ($result <= 0) {
             $db->rollback();
@@ -614,34 +889,52 @@ function digiboard_risklibrary_propagate(DoliDB $db, User $user, stdClass $model
 }
 
 /**
- * Save a model and report its change on the risks created from it
+ * Save a model with its action plan and report its change on the risks created from it
  *
- * @param  DoliDB        $db       Database handler
- * @param  User          $user     User saving the model
- * @param  stdClass|null $previous Model to update, null to create one
+ * @param  DoliDB             $db           Database handler
+ * @param  User               $user         User saving the model
+ * @param  stdClass|null      $previous     Model to update, null to create one
  * @param  array{ref: string, label: string, category: int, description: string, cotation: int} $values Values of the model
+ * @param  array<int, string> $actionLabels New label of each current action, by action ID; empty to remove the action
+ * @param  array<string>      $newActions   Labels of the actions to add
  * @return array{id: int, updated: int, errors: int} ID of the model (<= 0 on error), risks updated, risks in error
  */
-function digiboard_risklibrary_save_and_propagate(DoliDB $db, User $user, ?stdClass $previous, array $values): array
+function digiboard_risklibrary_save_and_propagate(DoliDB $db, User $user, ?stdClass $previous, array $values, array $actionLabels = [], array $newActions = []): array
 {
     // A browser posts a textarea with CRLF and a CSV may carry them: one kind of line break, or a model saved as it
     // was would look changed and rewrite all its risks
     $values['description'] = str_replace(["\r\n", "\r"], "\n", $values['description']);
 
+    $db->begin();
     $modelId = digiboard_risklibrary_save($db, $user, $previous, $values);
-    if ($modelId <= 0 || !$previous) {
+    $plan    = $modelId > 0 ? digiboard_risklibrary_save_actions($db, $user, $modelId, $previous ? $previous->actions : [], $actionLabels, $newActions) : -1;
+    if (!is_array($plan)) {
+        $db->rollback();
+        return ['id' => -1, 'updated' => 0, 'errors' => 0];
+    }
+    $db->commit();
+
+    $withCotation = $previous && (int) $values['cotation'] !== (int) $previous->cotation;
+    $changed      = $withCotation || $plan['changed'] || ($previous && ((int) $values['category'] !== (int) $previous->category || (string) $values['description'] !== (string) $previous->description));
+    if (!$previous || !$changed) {
         return ['id' => $modelId, 'updated' => 0, 'errors' => 0];
     }
 
-    $model = (object) array_merge((array) $previous, $values, ['rowid' => $modelId]);
+    // The model as saved, with its action plan and the actions to withdraw from the risks
+    $model                  = digiboard_risklibrary_fetch_all($db)[$modelId];
+    $model->actions         = array_diff_key($model->actions, array_flip($plan['removed']));
+    $model->removed_actions = $plan['removed'];
 
-    $withCotation = (int) $values['cotation'] !== (int) $previous->cotation;
-    $changed      = $withCotation || (int) $values['category'] !== (int) $previous->category || (string) $values['description'] !== (string) $previous->description;
-    if (!$changed) {
-        return ['id' => $modelId, 'updated' => 0, 'errors' => 0];
+    $result = ['id' => $modelId] + digiboard_risklibrary_propagate($db, $user, $model, $withCotation);
+
+    // The actions removed go once their tasks are withdrawn everywhere
+    if (!empty($plan['removed'])) {
+        $ids = implode(',', array_map('intval', $plan['removed']));
+        $db->query('DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_task WHERE fk_action IN (' . $ids . ')');
+        $db->query('DELETE FROM ' . MAIN_DB_PREFIX . 'digiboard_risklibrary_action WHERE rowid IN (' . $ids . ')');
     }
 
-    return ['id' => $modelId] + digiboard_risklibrary_propagate($db, $user, $model, $withCotation);
+    return $result;
 }
 
 /**
@@ -692,6 +985,7 @@ function digiboard_risklibrary_csv_columns(): array
         'category'    => ['category', 'categorie', 'catégorie', 'danger'],
         'description' => ['description'],
         'cotation'    => ['cotation', 'evaluation', 'évaluation'],
+        'actions'     => ['actions', 'plan d\'action', 'plan d\'actions', 'action plan'],
     ];
 }
 
@@ -707,7 +1001,8 @@ function digiboard_risklibrary_export_csv(array $models, array $categories): str
     $stream = fopen('php://temp', 'r+');
     fputcsv($stream, array_keys(digiboard_risklibrary_csv_columns()), ';');
     foreach ($models as $model) {
-        fputcsv($stream, [$model->ref, $model->label, $categories[$model->category]['name'] ?? $model->category, $model->description, $model->cotation], ';');
+        $actions = implode("\n", array_map(fn ($action) => $action->label, $model->actions ?? []));
+        fputcsv($stream, [$model->ref, $model->label, $categories[$model->category]['name'] ?? $model->category, $model->description, $model->cotation, $actions], ';');
     }
     rewind($stream);
     $content = (string) stream_get_contents($stream);
@@ -812,7 +1107,23 @@ function digiboard_risklibrary_import_csv(DoliDB $db, User $user, string $conten
             continue;
         }
 
-        $result = digiboard_risklibrary_save_and_propagate($db, $user, $previous, $values);
+        // Action plan, one action per line of the cell (or separated by « | »): an action of the same label is kept,
+        // the others of the model are removed. Without the column, the plan stays as it is.
+        $actionLabels = [];
+        $newActions   = [];
+        if (isset($indexes['actions'])) {
+            $wanted = array_values(array_filter(array_map('trim', preg_split('/\r\n|\r|\n|\s\|\s/', $cell('actions')) ?: []), fn ($label) => $label !== ''));
+            foreach ($previous ? $previous->actions : [] as $actionId => $action) {
+                $index                   = array_search($action->label, $wanted, true);
+                $actionLabels[$actionId] = $index === false ? '' : $action->label;
+                if ($index !== false) {
+                    unset($wanted[$index]);
+                }
+            }
+            $newActions = array_values($wanted);
+        }
+
+        $result = digiboard_risklibrary_save_and_propagate($db, $user, $previous, $values, $actionLabels, $newActions);
         if ($result['id'] <= 0) {
             $report['errors'][] = $langs->trans('RiskLibrarySharedImportLine', $line) . ' ' . $db->lasterror();
             continue;
@@ -821,7 +1132,8 @@ function digiboard_risklibrary_import_csv(DoliDB $db, User $user, string $conten
         $report[$previous ? 'updated' : 'created']++;
         $report['risks'] += $result['updated'];
 
-        $models[$result['id']] = (object) array_merge($values, ['rowid' => $result['id']]);
+        // As saved, its action plan with it: a code met again further down the file compares with this plan
+        $models[$result['id']] = (object) array_merge($values, ['rowid' => $result['id'], 'actions' => digiboard_risklibrary_fetch_actions($db)[$result['id']] ?? []]);
     }
     fclose($stream);
 

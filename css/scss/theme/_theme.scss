@@ -2,5 +2,6 @@
    it wins over the rules above it. Every rule is scoped by $dgb-scope (see _tokens.scss). */
 
 @use 'risk-list';
+@use 'risk-library';
 @use 'dashboard';
 @use 'misc';
