@@ -161,6 +161,11 @@ class DigiboardDashboard
         dol_include_once('/digiriskdolibarr/class/digiriskdolibarrdocuments/riskassessmentdocument.class.php');
         dol_include_once('/digiriskdolibarr/class/evaluator.class.php');
         dol_include_once('/digiriskdolibarr/class/riskanalysis/risk.class.php');
+        dol_include_once('/digiriskdolibarr/class/digiriskelement.class.php');
+
+        // The GP/UT reachable from the root, of every entity at once (ismultientitymanaged = 0): without fkElements,
+        // getRiskByDangerCategoriesAndRiskAssessments() loads this same tree again for each site, 6 s over 113 sites
+        $reachableIds = (new DigiriskElement($this->db))->getReachableDigiriskElementIds();
 
         $riskAssessmentDocument = new RiskAssessmentDocument($this->db);
         $evaluator              = new Evaluator($this->db);
@@ -197,7 +202,10 @@ class DigiboardDashboard
             $arrayDigiRiskStatsList[$entityID]['NbEmployeesInvolved']['value'] = $evaluator->getNbEmployeesInvolved($moreParam)['nbemployeesinvolved'];
             $total['nbEmployees'] += $employees['nbemployees'];
 
-            $moreParam['filterEntity']                = $filterEntity;
+            $moreParam['filterEntity'] = $filterEntity;
+            if (is_array($reachableIds)) {
+                $moreParam['fkElements'] = $reachableIds;
+            }
             $riskByDangerCategoriesAndRiskAssessments = $risk->getRiskByDangerCategoriesAndRiskAssessments($dangerCategories, 'risk', $moreParam);
             if (empty($riskByDangerCategoriesAndRiskAssessments)) {
                 $riskByDangerCategoriesAndRiskAssessments['totalRisks']        = 0;

@@ -109,6 +109,12 @@ parameters:
 			path: class/digiboarddashboard.class.php
 
 		-
+			message: '#^Call to method getReachableDigiriskElementIds\(\) on an unknown class DigiriskElement\.$#'
+			identifier: class.notFound
+			count: 1
+			path: class/digiboarddashboard.class.php
+
+		-
 			message: '#^Call to method getRiskByDangerCategoriesAndRiskAssessments\(\) on an unknown class Risk\.$#'
 			identifier: class.notFound
 			count: 1
@@ -122,6 +128,12 @@ parameters:
 
 		-
 			message: '#^Instantiated class Accident not found\.$#'
+			identifier: class.notFound
+			count: 1
+			path: class/digiboarddashboard.class.php
+
+		-
+			message: '#^Instantiated class DigiriskElement not found\.$#'
 			identifier: class.notFound
 			count: 1
 			path: class/digiboarddashboard.class.php
