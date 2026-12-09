@@ -177,7 +177,12 @@ if ($action === 'importGithub' && $permissiontoadd) {
 
 print '<div class="notion-wrapper digiboard-risklibrary">';
 
-$buttons  = dolGetButtonTitle($langs->trans('RiskLibrarySharedExport'), '', 'fa fa-file-csv', $pageUrl . '?action=export&token=' . newToken(), '', !empty($models) ? 1 : 0);
+$buttons = dolGetButtonTitle($langs->trans('RiskLibrarySharedExport'), '', 'fa fa-file-csv', $pageUrl . '?action=export&token=' . newToken(), '', !empty($models) ? 1 : 0);
+// Import of a CSV file: the button opens the choice of the file, the file chosen is sent at once
+if ($permissiontoadd) {
+    $buttons .= '<a role="button" tabindex="0" class="btnTitle classfortooltip digiboard-risklibrary-import-button" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedImport') . ' : ' . $langs->transnoentities('RiskLibrarySharedImportHelp')) . '" onclick="document.getElementById(\'digiboard-risklibrary-file\').click();">';
+    $buttons .= '<span class="fa fa-file-import valignmiddle btnTitle-icon"></span></a>';
+}
 $buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedImportGithub'), $langs->trans('RiskLibrarySharedImportGithubHelp', digiboard_risklibrary_github_url()), 'fab fa-github', $linkUrl(['action' => 'importGithub']), '', $permissiontoadd ? 1 : 0);
 $buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedNewModel'), '', 'fa fa-plus-circle', $cardUrl . '?action=create', '', $permissiontoadd ? 1 : 0);
 print load_fiche_titre($title, $buttons, 'fontawesome_fa-book_fas');
@@ -232,18 +237,15 @@ if (!empty(array_diff_key($filterParams, ['limit' => 1]))) {
 print '</div>';
 print '</form>';
 
-// Import of a library from a CSV file of the user
+// Form of the import of a CSV file, sent by its button in the title
 if ($permissiontoadd) {
-    print '<form method="POST" action="' . $pageUrl . '" enctype="multipart/form-data" class="digiboard-risklibrary-import">';
+    print '<form method="POST" action="' . $pageUrl . '" enctype="multipart/form-data" style="display: none;">';
     print '<input type="hidden" name="token" value="' . newToken() . '">';
     print '<input type="hidden" name="action" value="importLibrary">';
     foreach ($listParams as $name => $value) {
         print '<input type="hidden" name="' . $name . '" value="' . dol_escape_htmltag((string) $value) . '">';
     }
-    print '<i class="fas fa-file-import opacitymedium"></i>';
-    print $form->textwithpicto($langs->trans('RiskLibrarySharedImport'), $langs->trans('RiskLibrarySharedImportHelp'));
-    print '<input type="file" name="libraryfile" accept=".csv,text/csv" required>';
-    print '<input type="submit" class="button small" value="' . dol_escape_htmltag($langs->transnoentities('Import')) . '">';
+    print '<input type="file" id="digiboard-risklibrary-file" name="libraryfile" accept=".csv,text/csv" onchange="if (this.files.length) { this.form.submit(); }">';
     print '</form>';
 }
 
