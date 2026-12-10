@@ -121,6 +121,40 @@ function digiboard_elementlibrary_fetch_links(DoliDB $db): array
 }
 
 /**
+ * Entities shared out by the rights of the user on the risks and on the GP/UT of each: the library changes both, and the
+ * rights asked in the current entity say nothing of the others
+ *
+ * @param  DoliDB $db    Database handler
+ * @param  User   $user  User
+ * @param  string $right Right on the risks and the GP/UT of Digirisk: read or write
+ * @return array{granted: array<int, string>, denied: array<int, string>} Name of the entities where the user has both rights,
+ *                                                                        and of those using Digirisk where it has not, by ID
+ */
+function digiboard_elementlibrary_entities_by_right(DoliDB $db, User $user, string $right): array
+{
+    $entities = digiboard_risklibrary_entities_by_right($db, $user, $right);
+    $granted  = array_flip(digiboard_entities_with_right($db, $user, array_keys($entities['granted']), 'digiriskdolibarr', 'digiriskelement', $right));
+
+    return [
+        'granted' => array_intersect_key($entities['granted'], $granted),
+        'denied'  => $entities['denied'] + array_diff_key($entities['granted'], $granted),
+    ];
+}
+
+/**
+ * Number of entities where a model is applied and where the user has not the rights: a change of the model would rewrite
+ * their GP/UT, so the model is not for this user to change, only to apply in its own entities
+ *
+ * @param  array<int, stdClass> $modelLinks Links of the model, from digiboard_elementlibrary_fetch_links()
+ * @param  array<int, string>   $denied     Entities denied to the user, from digiboard_elementlibrary_entities_by_right()
+ * @return int                              Entities that keep the model from being changed
+ */
+function digiboard_elementlibrary_locked(array $modelLinks, array $denied): int
+{
+    return count(array_filter($modelLinks, static fn (stdClass $link): bool => $link->applied && $link->ref !== '' && isset($denied[$link->element_entity])));
+}
+
+/**
  * Run a callback in the entity of a GP/UT with the constants of that entity that DigiriskElement::create() reads from
  * the session: the numbering of the GP/UT and the standard they belong to are the entity's own
  *
@@ -727,7 +761,9 @@ function digiboard_elementlibrary_propagate(DoliDB $db, User $user, stdClass $mo
  * @param  stdClass|null   $previous Model to update, null to create one
  * @param  array{ref: string, element_type: string, label: string, description: string, source_entity?: int, fk_source_element?: int} $values Values
  * @param  array<int, int> $risks    Risk models it must carry, source risk (0 if none) by risk model ID
- * @return array{id: int, changed: bool, removed: array<int>} ID of the model (<= 0 on error), whether its GP/UT must follow, risk models it no longer carries
+ * @return array{id: int, changed: bool, removed: array<int>, locked: int} ID of the model (<= 0 on error), whether its GP/UT must
+ *                                                                        follow, risk models it no longer carries, entities out
+ *                                                                        of the rights of the user that kept it from being changed
  */
 function digiboard_elementlibrary_save_with_risks(DoliDB $db, User $user, ?stdClass $previous, array $values, array $risks): array
 {
@@ -738,13 +774,22 @@ function digiboard_elementlibrary_save_with_risks(DoliDB $db, User $user, ?stdCl
     $plan    = $modelId > 0 ? digiboard_elementlibrary_save_risks($db, $modelId, $previous ? $previous->risks : [], $risks) : -1;
     if (!is_array($plan)) {
         $db->rollback();
-        return ['id' => -1, 'changed' => false, 'removed' => []];
+        return ['id' => -1, 'changed' => false, 'removed' => [], 'locked' => 0];
     }
-    $db->commit();
 
     $changed = $previous && (!empty($plan['added']) || !empty($plan['removed']) || (string) $values['label'] !== (string) $previous->label || (string) $values['description'] !== (string) $previous->description);
 
-    return ['id' => $modelId, 'changed' => $changed, 'removed' => $plan['removed']];
+    if ($changed) {
+        // Refused as a whole when some of its GP/UT are out of the rights of the user, as #149 does for the risk models
+        $locked = digiboard_elementlibrary_locked(digiboard_elementlibrary_fetch_links($db)[$modelId] ?? [], digiboard_elementlibrary_entities_by_right($db, $user, 'write')['denied']);
+        if ($locked > 0) {
+            $db->rollback();
+            return ['id' => -1, 'changed' => false, 'removed' => [], 'locked' => $locked];
+        }
+    }
+    $db->commit();
+
+    return ['id' => $modelId, 'changed' => $changed, 'removed' => $plan['removed'], 'locked' => 0];
 }
 
 /**
@@ -877,7 +922,7 @@ function digiboard_elementlibrary_import_groupment(DoliDB $db, User $user, int $
         }
         $result = digiboard_risklibrary_save_and_propagate($db, $user, $previous, $values, $actionLabels, array_values($wanted));
         if ($result['id'] <= 0) {
-            $report['errors'][] = $risk->ref . ' : ' . $db->lasterror();
+            $report['errors'][] = $risk->ref . ' : ' . ($result['locked'] > 0 ? $langs->trans('ElementLibraryLocked', $result['locked']) : $db->lasterror());
             continue;
         }
         $riskModelOf[$riskId] = $result['id'];
@@ -918,7 +963,7 @@ function digiboard_elementlibrary_import_groupment(DoliDB $db, User $user, int $
         ];
         $saved = digiboard_elementlibrary_save_with_risks($db, $user, $previous, $values, $wantedRisks);
         if ($saved['id'] <= 0) {
-            $report['errors'][] = $child->ref . ' : ' . $db->lasterror();
+            $report['errors'][] = $child->ref . ' : ' . ($saved['locked'] > 0 ? $langs->trans('ElementLibraryLocked', $saved['locked']) : $db->lasterror());
             continue;
         }
         if ($saved['changed']) {

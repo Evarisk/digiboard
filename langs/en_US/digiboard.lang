@@ -379,3 +379,5 @@ ElementLibraryProgress           = %s GP/UT of %s. Keep this page open.
 ElementLibraryProgressStart      = Being applied. Keep this page open.
 ElementLibraryInterrupted        = Interrupted at %s GP/UT of %s. What is done is kept.
 ElementLibraryResume             = Resume
+ElementLibraryLocked             = This model is also applied in %s entity(ies) out of your rights: you can apply it in yours, not change nor delete it.
+ElementLibraryHiddenEntities     = %s entity(ies) not shown: your rights on their risks or GP/UT are not enough.

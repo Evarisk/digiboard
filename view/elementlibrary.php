@@ -88,9 +88,15 @@ foreach ($filterParams as $name => $value) {
     $filterInputs .= '<input type="hidden" name="' . $name . '" value="' . dol_escape_htmltag($value) . '">';
 }
 
-// The entities the user reaches and their GP/UT, in the order of their tree
-$entities = digiboard_risklibrary_entities($db);
-$elements = digiboard_risklibrary_fetch_elements($db, array_keys($entities));
+// The entities where the user changes the risks and the GP/UT, or sees them if it cannot change any, and their GP/UT in the
+// order of their tree: the rights of the current entity, checked above, say nothing of the others
+$entitiesByRight = digiboard_elementlibrary_entities_by_right($db, $user, $permissiontoadd ? 'write' : 'read');
+$entities        = $entitiesByRight['granted'];
+$elements        = digiboard_risklibrary_fetch_elements($db, array_keys($entities));
+
+// The GP/UT linked to each model, and the models the user cannot change since they are applied out of these entities
+$links  = digiboard_elementlibrary_fetch_links($db);
+$locked = array_map(static fn (array $modelLinks): int => digiboard_elementlibrary_locked($modelLinks, $entitiesByRight['denied']), $links);
 
 // A change of many GP/UT comes in batches: the request stops after a few seconds and answers what the next one must post
 $isBatch  = GETPOSTINT('batch') > 0;
@@ -118,6 +124,16 @@ $addCounts = static function (array $counts): array {
 
 $removedRisks = array_map('intval', GETPOST('removed', 'array:int'));
 $elementIds   = array_map('intval', GETPOST('elements', 'array:int'));
+
+// A model applied out of the rights of the user is applied here as any other, but its change would rewrite their GP/UT
+if (!empty($locked[$modelId]) && in_array($action, ['edit', 'updateModel', 'propagateModel', 'deleteModel', 'confirm_deleteModel'], true)) {
+    setEventMessages($langs->trans('ElementLibraryLocked', $locked[$modelId]), null, 'errors');
+    if ($isBatch) {
+        $answer(['total' => 0, 'left' => 0, 'url' => $listUrl]);
+    }
+    header('Location: ' . $listUrl);
+    exit;
+}
 
 // Create or update a model with its risk models: its change goes to every GP/UT linked to it
 if (in_array($action, ['addModel', 'updateModel'], true) && $permissiontoadd && !GETPOST('cancel', 'alpha')) {
@@ -220,7 +236,6 @@ if ($action === 'importGroupment' && $permissiontoadd) {
 
 // GP/UT already linked to a model, which cannot be bound to another one, and the GP/UT the models came from, which are
 // the library itself and are never bound
-$links          = digiboard_elementlibrary_fetch_links($db);
 $linkedElements = [];
 foreach ($links as $linkModelId => $modelLinks) {
     foreach ($modelLinks as $link) {
@@ -543,7 +558,9 @@ foreach ($visibleModels as $model) {
 
     print '<td class="digiboard-risklibrary-col-buttons"><div class="digiboard-risklibrary-buttons">';
     print '<a class="notion-action-btn is-primary" href="' . $linkUrl(['action' => 'assign', 'modelid' => $model->rowid]) . '#digiboard-elementlibrary-assign"><i class="fas fa-building"></i> ' . $langs->trans('RiskLibrarySharedApply') . '</a>';
-    if ($permissiontoadd) {
+    if ($permissiontoadd && !empty($locked[$model->rowid])) {
+        print '<span class="notion-action-btn is-icon digiboard-elementlibrary-locked" title="' . dol_escape_htmltag($langs->transnoentities('ElementLibraryLocked', $locked[$model->rowid])) . '"><i class="fas fa-lock"></i></span>';
+    } elseif ($permissiontoadd) {
         print '<a class="notion-action-btn is-icon" href="' . $linkUrl(['action' => 'edit', 'modelid' => $model->rowid]) . '#digiboard-elementlibrary-form" title="' . dol_escape_htmltag($langs->transnoentities('Modify')) . '"><i class="fas fa-pen"></i></a>';
         print '<a class="notion-action-btn is-icon is-danger" href="' . $linkUrl(['action' => 'deleteModel', 'modelid' => $model->rowid]) . '" title="' . dol_escape_htmltag($langs->transnoentities('Delete')) . '"><i class="fas fa-trash-alt"></i></a>';
     }
@@ -579,6 +596,9 @@ if ($action === 'assign' && isset($models[$modelId])) {
     print '<input type="search" class="digiboard-risklibrary-assign-filter" placeholder="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedFilterElements')) . '">';
     print '</div>';
     print '<div class="digiboard-risklibrary-hint">' . $langs->trans('ElementLibraryApplyHelp') . '</div>';
+    if (!empty($entitiesByRight['denied'])) {
+        print '<div class="digiboard-risklibrary-hint"><i class="fas fa-lock pictofixedwidth"></i>' . $langs->trans('ElementLibraryHiddenEntities', count($entitiesByRight['denied'])) . '</div>';
+    }
 
     print '<div class="notion-table-card">';
     print '<table class="notion-table digiboard-elementlibrary-entities">';

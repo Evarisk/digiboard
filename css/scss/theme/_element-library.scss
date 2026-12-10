@@ -26,6 +26,12 @@
     color: $dgb-text-soft;
   }
 
+  /* A model applied out of the rights of the user: to apply, not to change */
+  .digiboard-elementlibrary-locked {
+    opacity: 0.45;
+    cursor: help;
+  }
+
   .digiboard-elementlibrary-progress {
     display: flex;
     flex: 1;

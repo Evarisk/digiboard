@@ -381,3 +381,5 @@ ElementLibraryProgress           = %s GP/UT sur %s. Gardez cette page ouverte.
 ElementLibraryProgressStart      = Application en cours. Gardez cette page ouverte.
 ElementLibraryInterrupted        = Interrompu à %s GP/UT sur %s. Ce qui est fait est gardé.
 ElementLibraryResume             = Reprendre
+ElementLibraryLocked             = Ce modèle est aussi appliqué dans %s entité(s) où vos droits ne suffisent pas : vous pouvez l'appliquer dans les vôtres, pas le modifier ni le supprimer.
+ElementLibraryHiddenEntities     = %s entité(s) non affichée(s) : vos droits sur les risques ou les GP/UT n'y suffisent pas.
