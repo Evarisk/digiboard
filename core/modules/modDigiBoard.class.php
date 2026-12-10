@@ -345,7 +345,8 @@ class modDigiBoard extends DolibarrModules
         $this->menu[$r++] = [
             'fk_menu'  => 'fk_mainmenu=digiboard',
             'type'     => 'left',
-            'titre'    => '<i class="fas fa-sitemap pictofixedwidth" style="padding-right: 4px;"></i>' . $langs->transnoentities('ElementLibraryMenu'),
+            // The core splits a title on its slashes and keeps two parts: that of « GP/UT » goes as an entity
+            'titre'    => '<i class="fas fa-sitemap pictofixedwidth" style="padding-right: 4px;"></i>' . str_replace('/', '&#47;', $langs->transnoentities('ElementLibraryMenu')),
             'mainmenu' => 'digiboard',
             'leftmenu' => 'digiboardelementlibrary',
             'url'      => '/digiboard/view/elementlibrary.php',
