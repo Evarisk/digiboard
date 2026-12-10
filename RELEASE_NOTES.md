@@ -26,6 +26,8 @@ Description : les risques communs à plusieurs entités se gèrent une seule foi
 
 * **Des GP/UT types** : un modèle porte un libellé, une description et la liste de ses risques. Appliqué à une entité, il y crée un GP/UT avec tous ces risques.
 * **Vos GP/UT existants rattachés** : DigiBoard propose, entité par entité, celui qui correspond au modèle. Un bouton prend toutes les propositions d'un coup.
+* **Rien d'appliqué sans votre accord** : avant d'enregistrer, un récapitulatif compte les GP/UT créés, rattachés, retirés ou renommés.
+* **Un rattachement réversible** : retirer le modèle rend au GP/UT son libellé, sa description et ses imports de risques partagés.
 * **Un import depuis un groupement** : ses GP/UT deviennent des modèles, avec leurs risques, leur cotation et leurs tâches comme plan d'action.
 * **Une modification reportée partout** : libellé, description et risques du modèle s'appliquent à tous les GP/UT qui lui sont liés.
 
@@ -53,6 +55,8 @@ Description : les risques communs à plusieurs entités se gèrent une seule foi
 
 ## Comparaison des versions [23.3.2](https://github.com/Evarisk/digiboard/compare/23.3.2...23.4.0) et 23.4.0
 
+* [#164] [RiskLibrary] fix: menu « Bibliothèque de GP/UT » coupé à « Bibliothèque de GP » [`9ee41b0b`](https://github.com/Evarisk/digiboard/commit/9ee41b0b)
+* [#166] [RiskLibrary] fix: retirer un modèle d'un GP/UT rattaché lui rend ce que le rattachement lui avait pris [`62b13e49`](https://github.com/Evarisk/digiboard/commit/62b13e49)
 * [#155] [RiskLibrary] feat: cotation exacte à l'import, et modèles importés laissés tels quels au réimport [`256dc541`](https://github.com/Evarisk/digiboard/commit/256dc541)
 * [#155] [RiskLibrary] fix: droits vérifiés dans chaque entité pour les modèles de GP/UT [`88f6bc61`](https://github.com/Evarisk/digiboard/commit/88f6bc61)
 * [#155] [RiskLibrary] feat: application et mise à jour d'un modèle de GP/UT par lots, avec progression et reprise [`e3d6dd8d`](https://github.com/Evarisk/digiboard/commit/e3d6dd8d)
