@@ -1,6 +1,6 @@
 # [DigiBoard] [23.4.0] - Bibliothèque de risques partagée entre les entités
 
-Description : les risques communs à plusieurs entités se gèrent une seule fois, dans une **bibliothèque partagée**. Un modèle de risque s'applique en quelques clics aux groupements et unités de travail (GP/UT) de toutes les entités, avec son plan d'action, et sa modification est reportée partout.
+Description : les risques communs à plusieurs entités se gèrent une seule fois, dans une **bibliothèque partagée**. Un modèle de risque s'applique en quelques clics aux groupements et unités de travail (GP/UT) de toutes les entités, avec son plan d'action, et sa modification est reportée partout. Les GP/UT types (bureaux, atelier, entrepôt…) se gèrent de la même façon, avec les risques qu'ils portent.
 
 **Cette version demande Saturne 23.14.0 ou supérieur.**
 
@@ -22,6 +22,15 @@ Description : les risques communs à plusieurs entités se gèrent une seule foi
 
 <img src="https://raw.githubusercontent.com/nicolas-eoxia/digiboard/refs/heads/assets/release-23.4.0/modele.png" alt="Fiche d'un modèle : plan d'action, GP/UT cochés par entité, risques réévalués ou modifiés sur place signalés">
 
+### Bibliothèque de GP/UT partagée
+
+* **Des GP/UT types** : un modèle porte un libellé, une description et la liste de ses risques. Appliqué à une entité, il y crée un GP/UT avec tous ces risques.
+* **Vos GP/UT existants rattachés** : DigiBoard propose, entité par entité, celui qui correspond au modèle. Un bouton prend toutes les propositions d'un coup.
+* **Un import depuis un groupement** : ses GP/UT deviennent des modèles, avec leurs risques, leur cotation et leurs tâches comme plan d'action.
+* **Une modification reportée partout** : libellé, description et risques du modèle s'appliquent à tous les GP/UT qui lui sont liés.
+
+<img src="https://raw.githubusercontent.com/nicolas-eoxia/digiboard/refs/heads/assets/release-23.4.0/gput.png" alt="Bibliothèque de GP/UT partagée : modèles Atelier, Bureaux et Entrepôt, avec leurs risques">
+
 ### Bibliothèque Evarisk, import et export
 
 * **17 risques prêts à l'emploi** : le bouton « Bibliothèque Evarisk » importe des modèles rédigés par Evarisk, avec leur plan d'action. L'adresse lue se change dans la configuration du module.
@@ -29,7 +38,7 @@ Description : les risques communs à plusieurs entités se gèrent une seule foi
 
 ### Droits par entité
 
-* La bibliothèque n'affiche et ne modifie que les entités où l'utilisateur a le droit de modifier les risques. Un modèle appliqué aussi ailleurs peut être appliqué, mais pas modifié ni supprimé : un cadenas l'indique.
+* La bibliothèque n'affiche et ne modifie que les entités où l'utilisateur a le droit de modifier les risques. Un modèle de risque ou de GP/UT appliqué aussi ailleurs peut être appliqué, mais pas modifié ni supprimé : un cadenas l'indique.
 
 ## Améliorations & corrections
 
@@ -44,6 +53,13 @@ Description : les risques communs à plusieurs entités se gèrent une seule foi
 
 ## Comparaison des versions [23.3.2](https://github.com/Evarisk/digiboard/compare/23.3.2...23.4.0) et 23.4.0
 
+* [#155] [RiskLibrary] feat: cotation exacte à l'import, et modèles importés laissés tels quels au réimport [`256dc541`](https://github.com/Evarisk/digiboard/commit/256dc541)
+* [#155] [RiskLibrary] fix: droits vérifiés dans chaque entité pour les modèles de GP/UT [`88f6bc61`](https://github.com/Evarisk/digiboard/commit/88f6bc61)
+* [#155] [RiskLibrary] feat: application et mise à jour d'un modèle de GP/UT par lots, avec progression et reprise [`e3d6dd8d`](https://github.com/Evarisk/digiboard/commit/e3d6dd8d)
+* [#155] [RiskLibrary] fix: un GP/UT de site n'est proposé qu'au modèle qui lui correspond le mieux [`34a7a02c`](https://github.com/Evarisk/digiboard/commit/34a7a02c)
+* [#155] [RiskLibrary] feat: bouton « Bibliothèque de GP/UT » en tête du titre de la bibliothèque de risques [`c4012de5`](https://github.com/Evarisk/digiboard/commit/c4012de5)
+* [#155] [RiskLibrary] fix: page des modèles de GP/UT alignée sur la bibliothèque de risques [`a974137a`](https://github.com/Evarisk/digiboard/commit/a974137a)
+* [#155] [RiskLibrary] feat: modèles de GP/UT de la bibliothèque partagée, créés ou rattachés dans chaque entité [`bbb19227`](https://github.com/Evarisk/digiboard/commit/bbb19227)
 * [#149] [RiskLibrary] feat: application et report par lots, avec progression et reprise [`90a5c1fa`](https://github.com/Evarisk/digiboard/commit/90a5c1fa)
 * [#149] [RiskLibrary] feat: droits vérifiés dans chaque entité, modèle verrouillé hors de ses droits [`88cc5258`](https://github.com/Evarisk/digiboard/commit/88cc5258)
 * [#149] [RiskLibrary] feat: cotation réévaluée sur place gardée, remise au niveau du modèle, modifications locales signalées [`abe7bac1`](https://github.com/Evarisk/digiboard/commit/abe7bac1)
