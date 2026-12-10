@@ -231,6 +231,48 @@ function digiboard_risklibrary_entities(DoliDB $db): array
 }
 
 /**
+ * Entities of digiboard_risklibrary_entities() shared out by the right of the user on the risks of each: the right asked
+ * in the current entity says nothing of the others
+ *
+ * @param  DoliDB $db    Database handler
+ * @param  User   $user  User
+ * @param  string $right Right on the risks of Digirisk: read or write
+ * @return array{granted: array<int, string>, denied: array<int, string>} Name of the entities where the user has the right,
+ *                                                                        and of those using Digirisk where it has not, by ID
+ */
+function digiboard_risklibrary_entities_by_right(DoliDB $db, User $user, string $right): array
+{
+    $entities = digiboard_risklibrary_entities($db);
+    $enabled  = array_flip(digiboard_entities_with_const($db, array_keys($entities), 'MAIN_MODULE_DIGIRISKDOLIBARR'));
+    $granted  = array_flip(digiboard_entities_with_right($db, $user, array_keys($entities), 'digiriskdolibarr', 'risk', $right));
+
+    return [
+        'granted' => array_intersect_key($entities, $granted),
+        'denied'  => array_diff_key(array_intersect_key($entities, $enabled), $granted),
+    ];
+}
+
+/**
+ * Entities where a model is applied and where the user cannot change the risks: a change of the model would rewrite
+ * their risks, so the model is not for this user to change, only to apply in its own entities
+ *
+ * @param  array<int, stdClass> $modelLinks Applications of the model, from digiboard_risklibrary_fetch_links()
+ * @param  array<int, string>   $denied     Entities denied to the user, from digiboard_risklibrary_entities_by_right()
+ * @return array<int>                       Entities that keep the model from being changed
+ */
+function digiboard_risklibrary_locking_entities(array $modelLinks, array $denied): array
+{
+    $locking = [];
+    foreach ($modelLinks as $link) {
+        if ($link->applied && $link->risk_ref !== '' && isset($denied[$link->element_entity])) {
+            $locking[$link->element_entity] = (int) $link->element_entity;
+        }
+    }
+
+    return array_values($locking);
+}
+
+/**
  * Address of the library Evarisk publishes on GitHub, the one set up or the default one; a link to a file on github.com
  * is turned into the address of its raw content
  *
@@ -1105,8 +1147,10 @@ function digiboard_risklibrary_reset_cotations(DoliDB $db, User $user, stdClass 
  * @param  array{ref: string, label: string, category: int, description: string, cotation: int} $values Values of the model
  * @param  array<int, string> $actionLabels New label of each current action, by action ID; empty to remove the action
  * @param  array<string>      $newActions   Labels of the actions to add
- * @return array{id: int, updated: int, errors: int, kept: int} ID of the model (<= 0 on error), risks updated, risks in
- *                                                                error, risks reassessed on site that kept their cotation
+ * @return array{id: int, updated: int, errors: int, kept: int, locked: int} ID of the model (<= 0 on error), risks updated,
+ *                                                                risks in error, risks reassessed on site that kept their
+ *                                                                cotation, entities out of the rights of the user that
+ *                                                                kept the model from being changed
  */
 function digiboard_risklibrary_save_and_propagate(DoliDB $db, User $user, ?stdClass $previous, array $values, array $actionLabels = [], array $newActions = []): array
 {
@@ -1119,14 +1163,25 @@ function digiboard_risklibrary_save_and_propagate(DoliDB $db, User $user, ?stdCl
     $plan    = $modelId > 0 ? digiboard_risklibrary_save_actions($db, $user, $modelId, $previous ? $previous->actions : [], $actionLabels, $newActions) : -1;
     if (!is_array($plan)) {
         $db->rollback();
-        return ['id' => -1, 'updated' => 0, 'errors' => 0, 'kept' => 0];
+        return ['id' => -1, 'updated' => 0, 'errors' => 0, 'kept' => 0, 'locked' => 0];
     }
-    $db->commit();
 
     $withCotation = $previous && (int) $values['cotation'] !== (int) $previous->cotation;
     $changed      = $withCotation || $plan['changed'] || ($previous && ((int) $values['category'] !== (int) $previous->category || (string) $values['description'] !== (string) $previous->description));
+    if ($previous && $changed) {
+        // The change goes to the risks of every entity: refused as a whole when some are out of the rights of the user,
+        // a model changed here and not there would be two models
+        $links  = digiboard_risklibrary_fetch_links($db)[$modelId] ?? [];
+        $locked = count(digiboard_risklibrary_locking_entities($links, digiboard_risklibrary_entities_by_right($db, $user, 'write')['denied']));
+        if ($locked > 0) {
+            $db->rollback();
+            return ['id' => -1, 'updated' => 0, 'errors' => 0, 'kept' => 0, 'locked' => $locked];
+        }
+    }
+    $db->commit();
+
     if (!$previous || !$changed) {
-        return ['id' => $modelId, 'updated' => 0, 'errors' => 0, 'kept' => 0];
+        return ['id' => $modelId, 'updated' => 0, 'errors' => 0, 'kept' => 0, 'locked' => 0];
     }
 
     // The model as saved, with its action plan and the actions to withdraw from the risks
@@ -1134,7 +1189,7 @@ function digiboard_risklibrary_save_and_propagate(DoliDB $db, User $user, ?stdCl
     $model->actions         = array_diff_key($model->actions, array_flip($plan['removed']));
     $model->removed_actions = $plan['removed'];
 
-    $result = ['id' => $modelId] + digiboard_risklibrary_propagate($db, $user, $model, $withCotation, (int) $previous->cotation);
+    $result = ['id' => $modelId, 'locked' => 0] + digiboard_risklibrary_propagate($db, $user, $model, $withCotation, (int) $previous->cotation);
 
     // The actions removed go once their tasks are withdrawn everywhere
     if (!empty($plan['removed'])) {
@@ -1334,7 +1389,7 @@ function digiboard_risklibrary_import_csv(DoliDB $db, User $user, string $conten
 
         $result = digiboard_risklibrary_save_and_propagate($db, $user, $previous, $values, $actionLabels, $newActions);
         if ($result['id'] <= 0) {
-            $report['errors'][] = $langs->trans('RiskLibrarySharedImportLine', $line) . ' ' . $db->lasterror();
+            $report['errors'][] = $langs->trans('RiskLibrarySharedImportLine', $line) . ' ' . ($result['locked'] > 0 ? $langs->trans('RiskLibrarySharedLocked', $result['locked']) : $db->lasterror());
             continue;
         }
 

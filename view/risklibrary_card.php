@@ -76,8 +76,18 @@ if (in_array($action, ['create', 'addModel', 'edit', 'updateModel', 'cloneModel'
     accessforbidden();
 }
 
-// The entities the user reaches, those of the entity selector of Multicompany
-$entities = digiboard_risklibrary_entities($db);
+// The entities where the user changes the risks, or sees them if it cannot change any: the right of the current entity,
+// checked above, says nothing of the others
+$entitiesByRight = digiboard_risklibrary_entities_by_right($db, $user, $permissiontoadd ? 'write' : 'read');
+$entities        = $entitiesByRight['granted'];
+
+// A model applied out of these entities is applied here as any other, but its change would rewrite their risks
+$locked = $model ? count(digiboard_risklibrary_locking_entities(digiboard_risklibrary_fetch_links($db)[$model->rowid] ?? [], $entitiesByRight['denied'])) : 0;
+if ($locked > 0 && in_array($action, ['edit', 'updateModel', 'deleteModel', 'confirm_deleteModel', 'resetCotation', 'confirm_resetCotation'], true)) {
+    setEventMessages($langs->trans('RiskLibrarySharedLocked', $locked), null, 'errors');
+    header('Location: ' . $cardUrl($model->rowid));
+    exit;
+}
 
 /*
  * Actions
@@ -117,7 +127,7 @@ if (in_array($action, ['addModel', 'updateModel'], true) && !GETPOST('cancel', '
             header('Location: ' . $cardUrl($result['id']));
             exit;
         }
-        setEventMessages($db->lasterror(), null, 'errors');
+        setEventMessages($result['locked'] > 0 ? $langs->trans('RiskLibrarySharedLocked', $result['locked']) : $db->lasterror(), null, 'errors');
         $action = $previous ? 'edit' : 'create';
     }
 }
@@ -204,9 +214,10 @@ print '<div class="notion-wrapper digiboard-risklibrary">';
 
 $buttons = dolGetButtonTitle($langs->trans('RiskLibrarySharedBackToList'), '', 'fa fa-list', $listUrl);
 if ($model && !$isForm && $permissiontoadd) {
-    $buttons .= dolGetButtonTitle($langs->trans('Modify'), '', 'fa fa-pen', $cardUrl($model->rowid, ['action' => 'edit']));
+    $lockedHelp = $locked > 0 ? $langs->trans('RiskLibrarySharedLocked', $locked) : '';
+    $buttons .= dolGetButtonTitle($langs->trans('Modify'), $lockedHelp, 'fa fa-pen', $cardUrl($model->rowid, ['action' => 'edit']), '', $locked > 0 ? -2 : 1);
     $buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedClone'), '', 'fa fa-clone', $cardUrl($model->rowid, ['action' => 'cloneModel', 'token' => newToken()]));
-    $buttons .= dolGetButtonTitle($langs->trans('Delete'), '', 'fa fa-trash', $cardUrl($model->rowid, ['action' => 'deleteModel', 'token' => newToken()]));
+    $buttons .= dolGetButtonTitle($langs->trans('Delete'), $lockedHelp, 'fa fa-trash', $cardUrl($model->rowid, ['action' => 'deleteModel', 'token' => newToken()]), '', $locked > 0 ? -2 : 1);
 }
 print load_fiche_titre($langs->trans('SharedRiskLibrary'), $buttons, 'fontawesome_fa-book_fas');
 
@@ -347,7 +358,10 @@ if ($model && !$isForm) {
     if ($modified > 0) {
         print '<span class="notion-tag digiboard-risklibrary-tag-modified" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedModifiedHelp')) . '"><i class="fas fa-pen pictofixedwidth"></i> ' . $langs->trans('RiskLibrarySharedModified', $modified) . '</span>';
     }
-    if ($diverging > 0 && $permissiontoadd) {
+    if ($locked > 0 && $permissiontoadd) {
+        print '<span class="notion-tag digiboard-risklibrary-tag-locked" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedLocked', $locked)) . '"><i class="fas fa-lock pictofixedwidth"></i> ' . $langs->trans('RiskLibrarySharedLockedTag', $locked) . '</span>';
+    }
+    if ($diverging > 0 && $locked === 0 && $permissiontoadd) {
         print '<a class="notion-action-btn digiboard-risklibrary-reset" href="' . $cardUrl($model->rowid, ['action' => 'resetCotation', 'token' => newToken()]) . '" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedResetCotationHelp')) . '"><i class="fas fa-undo"></i> ' . $langs->trans('RiskLibrarySharedResetCotation') . '</a>';
     }
     print '</div>';
@@ -394,6 +408,9 @@ if ($model && !$isForm) {
     print '</div>';
     print '</div>';
     print '<div class="digiboard-risklibrary-hint">' . $langs->trans('RiskLibrarySharedApplyHelp') . '</div>';
+    if (!empty($entitiesByRight['denied'])) {
+        print '<div class="digiboard-risklibrary-hint"><i class="fas fa-lock pictofixedwidth"></i>' . $langs->trans($permissiontoadd ? 'RiskLibrarySharedHiddenEntities' : 'RiskLibrarySharedHiddenEntitiesRead', count($entitiesByRight['denied'])) . '</div>';
+    }
 
     foreach ($entities as $entity => $entityName) {
         $entityElements = $elements[$entity] ?? [];

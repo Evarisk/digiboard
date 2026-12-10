@@ -78,8 +78,14 @@ $cardUrl           = dol_buildpath('/digiboard/view/risklibrary_card.php', 1);
 $form        = new Form($db);
 $categories  = digiboard_risklibrary_categories();
 $models      = digiboard_risklibrary_fetch_all($db);
-$entities    = digiboard_risklibrary_entities($db);
+$links       = digiboard_risklibrary_fetch_links($db);
 $levelLabels = digiboard_risklibrary_level_labels();
+
+// The entities where the user changes the risks, or sees them if it cannot change any, and the models it cannot change
+// since they are applied out of them
+$entitiesByRight = digiboard_risklibrary_entities_by_right($db, $user, $permissiontoadd ? 'write' : 'read');
+$entities        = $entitiesByRight['granted'];
+$locked          = array_map(static fn (array $modelLinks): int => count(digiboard_risklibrary_locking_entities($modelLinks, $entitiesByRight['denied'])), $links);
 if ($cotationFilter !== 'all' && !isset($levelLabels[$cotationFilter])) {
     $cotationFilter = 'all';
 }
@@ -125,7 +131,9 @@ if ($action === 'export') {
 
 // Delete a model: the risks and the tasks already created stay, the library no longer updates them
 if ($action === 'confirm_deleteModel' && $confirm === 'yes' && $permissiontoadd && isset($models[$modelId])) {
-    if (digiboard_risklibrary_delete($db, $modelId) > 0) {
+    if (!empty($locked[$modelId])) {
+        setEventMessages($langs->trans('RiskLibrarySharedLocked', $locked[$modelId]), null, 'errors');
+    } elseif (digiboard_risklibrary_delete($db, $modelId) > 0) {
         setEventMessages($langs->trans('RiskLibrarySharedDeleted'), null);
     } else {
         setEventMessages($db->lasterror(), null, 'errors');
@@ -171,7 +179,7 @@ if (($action === 'importLibrary' || ($action === 'confirm_importGithub' && $conf
 
 saturne_header(0, '', $title, $helpUrl);
 
-if ($action === 'deleteModel' && isset($models[$modelId])) {
+if ($action === 'deleteModel' && isset($models[$modelId]) && empty($locked[$modelId])) {
     print $form->formconfirm($linkUrl(['modelid' => $modelId]), $langs->trans('RiskLibrarySharedDeleteModel'), $langs->trans('RiskLibrarySharedConfirmDelete', $models[$modelId]->ref . ' - ' . $models[$modelId]->label), 'confirm_deleteModel', '', 'yes', 1);
 }
 if ($action === 'importGithub' && $permissiontoadd) {
@@ -255,8 +263,6 @@ if ($permissiontoadd) {
 /*
  * List of the models
  */
-
-$links = digiboard_risklibrary_fetch_links($db);
 
 // Where each model is applied: its GP/UT and their entities
 $applications = [];
@@ -395,7 +401,9 @@ foreach ($pageModels as $model) {
 
     print '<td class="digiboard-risklibrary-col-buttons"><div class="digiboard-risklibrary-buttons">';
     print '<a class="notion-action-btn is-primary" href="' . $modelUrl . '"><i class="fas fa-sitemap"></i> ' . $langs->trans('RiskLibrarySharedApply') . '</a>';
-    if ($permissiontoadd) {
+    if ($permissiontoadd && !empty($locked[$model->rowid])) {
+        print '<span class="notion-action-btn is-icon digiboard-risklibrary-locked" title="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedLocked', $locked[$model->rowid])) . '"><i class="fas fa-lock"></i></span>';
+    } elseif ($permissiontoadd) {
         print '<a class="notion-action-btn is-icon" href="' . $modelUrl . '&action=edit" title="' . dol_escape_htmltag($langs->transnoentities('Modify')) . '"><i class="fas fa-pen"></i></a>';
         print '<a class="notion-action-btn is-icon is-danger" href="' . $linkUrl(['action' => 'deleteModel', 'modelid' => $model->rowid]) . '" title="' . dol_escape_htmltag($langs->transnoentities('Delete')) . '"><i class="fas fa-trash-alt"></i></a>';
     }
