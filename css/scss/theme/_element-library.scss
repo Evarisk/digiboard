@@ -1,0 +1,90 @@
+@use 'tokens' as *;
+
+/* DigiBoard modern theme: models of GP/UT of the shared library (view/elementlibrary.php). The page reuses the
+   cards, forms and application panel of the shared risk library (_risk-library.scss); this file holds what is its
+   own: the toolbar with the search on the left and the import of a groupment on the right, and the progress of a
+   change sent in batches. */
+
+#{$dgb-scope} {
+  .digiboard-elementlibrary-toolbar {
+    justify-content: space-between;
+
+    form {
+      margin: 0;
+    }
+  }
+
+  .digiboard-elementlibrary-import {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding-left: 16px;
+    border-left: 1px solid $dgb-border-soft;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: $dgb-text-soft;
+  }
+
+  /* A model applied out of the rights of the user: to apply, not to change */
+  .digiboard-elementlibrary-locked {
+    opacity: 0.45;
+    cursor: help;
+  }
+
+  .digiboard-elementlibrary-progress {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: $dgb-text-soft;
+
+    &[hidden],
+    [hidden] {
+      display: none;
+    }
+
+    progress {
+      flex: 1;
+      max-width: 320px;
+      height: 8px;
+      border: 0;
+      border-radius: $dgb-radius-pill;
+      background: $dgb-border;
+      appearance: none;
+      overflow: hidden;
+
+      &::-webkit-progress-bar {
+        background: $dgb-border;
+      }
+
+      &::-webkit-progress-value {
+        background: $dgb-primary;
+        transition: width $dgb-transition;
+      }
+
+      &::-moz-progress-bar {
+        background: $dgb-primary;
+      }
+    }
+
+    &.is-interrupted {
+      color: $dgb-warning-text;
+
+      progress::-webkit-progress-value {
+        background: $dgb-warning;
+      }
+
+      progress::-moz-progress-bar {
+        background: $dgb-warning;
+      }
+    }
+  }
+
+  /* While the batches run, only the progress is left in the footer of the application */
+  .digiboard-elementlibrary-batches.is-running .digiboard-risklibrary-assign-footer > :not(.digiboard-elementlibrary-progress) {
+    display: none;
+  }
+}

@@ -169,3 +169,13 @@ parameters:
             message: '#\bDaoMulticompany\b#'
             identifier: class.notFound
             path: lib/digiboard.lib.php
+
+        # Les modeles de GP/UT de la bibliotheque partagee (#155) creent, rattachent et
+        # archivent les GP/UT de Digirisk, que la CI ne recupere pas non plus. Meme regle,
+        # bornee a leurs deux fichiers.
+        -
+            message: '#\b(DigiriskElement|Risk|RiskAssessment)\b#'
+            identifier: class.notFound
+            paths:
+                - lib/digiboard_elementlibrary.lib.php
+                - view/elementlibrary.php

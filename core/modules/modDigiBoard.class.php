@@ -341,6 +341,21 @@ class modDigiBoard extends DolibarrModules
             'target'   => '',
             'user'     => 0,
         ];
+
+        $this->menu[$r++] = [
+            'fk_menu'  => 'fk_mainmenu=digiboard',
+            'type'     => 'left',
+            'titre'    => '<i class="fas fa-sitemap pictofixedwidth" style="padding-right: 4px;"></i>' . $langs->transnoentities('ElementLibraryMenu'),
+            'mainmenu' => 'digiboard',
+            'leftmenu' => 'digiboardelementlibrary',
+            'url'      => '/digiboard/view/elementlibrary.php',
+            'langs'    => 'digiboard@digiboard',
+            'position' => 1000 + $r,
+            'enabled'  => '$conf->digiboard->enabled && $conf->digiriskdolibarr->enabled',
+            'perms'    => '$user->rights->digiboard->read && $user->rights->digiriskdolibarr->risk->read',
+            'target'   => '',
+            'user'     => 0,
+        ];
     }
 
     /**
