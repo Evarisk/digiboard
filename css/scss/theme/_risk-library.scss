@@ -300,6 +300,19 @@
     color: $dgb-warning-text;
   }
 
+  // A model applied in entities where the user cannot change the risks: to apply, not to change
+  .digiboard-risklibrary-tag-locked {
+    border-color: $dgb-border;
+    background: $dgb-surface-soft;
+    color: $dgb-muted;
+  }
+
+  .digiboard-risklibrary-locked,
+  .digiboard-risklibrary .btnTitle.refused {
+    opacity: 0.45;
+    cursor: help;
+  }
+
   .notion-status-pill.is-diverging {
     box-shadow: 0 0 0 2px $dgb-surface, 0 0 0 4px $dgb-warning;
   }

@@ -266,3 +266,59 @@ function digiboard_entities_with_const(DoliDB $db, array $entityIds, string $nam
 
     return $found;
 }
+
+/**
+ * Entities, among some, where a user has a right of a module: the rule of User::loadRights(), which only reads the rights
+ * of the current entity, asked at once for all of them
+ *
+ * @param  DoliDB     $db        Database handler
+ * @param  User       $user      User
+ * @param  array<int> $entityIds Entities to look at
+ * @param  string     $module    Module of the right, digiriskdolibarr for instance
+ * @param  string     $perms     First level of the right, risk for instance
+ * @param  string     $subperms  Second level of the right, write for instance
+ * @return array<int>            Entities where the user has the right and the module is enabled
+ */
+function digiboard_entities_with_right(DoliDB $db, User $user, array $entityIds, string $module, string $perms, string $subperms): array
+{
+    global $conf;
+
+    // A module switched off gives no right, as hasRight() reads it
+    $entityIds = digiboard_entities_with_const($db, $entityIds, 'MAIN_MODULE_' . dol_strtoupper($module));
+    if (empty($entityIds)) {
+        return [];
+    }
+
+    $in     = implode(',', array_map('intval', $entityIds));
+    $right  = " AND r.module = '" . $db->escape($module) . "' AND r.perms = '" . $db->escape($perms) . "' AND r.subperms = '" . $db->escape($subperms) . "'";
+    $userId = (int) $user->id;
+
+    // The rights of the user, then those of its groups: a membership set in an entity only counts there
+    $sql  = 'SELECT ur.entity FROM ' . MAIN_DB_PREFIX . 'user_rights ur';
+    $sql .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'rights_def r ON r.id = ur.fk_id AND r.entity = ur.entity' . $right;
+    $sql .= ' WHERE ur.fk_user = ' . $userId . ' AND ur.entity IN (' . $in . ')';
+    $sql .= ' UNION SELECT gr.entity FROM ' . MAIN_DB_PREFIX . 'usergroup_user gu';
+    $sql .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'usergroup_rights gr ON gr.fk_usergroup = gu.fk_usergroup AND gu.entity IN (0, gr.entity)';
+    $sql .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'rights_def r ON r.id = gr.fk_id AND r.entity = gr.entity' . $right;
+    $sql .= ' WHERE gu.fk_user = ' . $userId . ' AND gr.entity IN (' . $in . ')';
+
+    $resql = $db->query($sql);
+    if (!$resql) {
+        dol_syslog(__FUNCTION__ . ': ' . $db->lasterror(), LOG_ERR);
+        return [];
+    }
+    $granted = [];
+    while ($obj = $db->fetch_object($resql)) {
+        $granted[] = (int) $obj->entity;
+    }
+    $db->free($resql);
+
+    // The rights of the current entity are those of the session
+    $current = (int) $conf->entity;
+    $granted = array_diff($granted, [$current]);
+    if (in_array($current, $entityIds, true) && $user->hasRight($module, $perms, $subperms)) {
+        $granted[] = $current;
+    }
+
+    return array_values($granted);
+}
