@@ -15,8 +15,10 @@
 
 -- Application d'un modele de GP/UT a une entite (#155) : fk_element est le GP/UT de l'entite (element_entity), cree par
 -- la bibliotheque (origin = created) ou rattache parce qu'il existait deja (origin = bound). applied = 0 quand l'entite
--- a ete retiree : le GP/UT cree est archive et garde pour etre restaure, le GP/UT rattache est seulement detache.
--- Un GP/UT n'est lie qu'a un modele. entity = entite qui pilote la bibliotheque.
+-- a ete retiree : le GP/UT cree est archive et garde pour etre restaure, le GP/UT rattache reste.
+-- former_* : ce que le rattachement a remplace ou retire dans le GP/UT (libelle, description, risques dont l'import
+-- partage est parti), qui lui est rendu au retrait (#166). Un GP/UT n'est lie qu'a un modele. entity = entite qui
+-- pilote la bibliotheque.
 CREATE TABLE llx_digiboard_elementlibrary_element(
   rowid              integer AUTO_INCREMENT PRIMARY KEY NOT NULL,
   entity             integer DEFAULT 1 NOT NULL,
@@ -28,6 +30,9 @@ CREATE TABLE llx_digiboard_elementlibrary_element(
   origin             varchar(16) DEFAULT 'created' NOT NULL,
   applied            smallint DEFAULT 1 NOT NULL,
   date_sync          datetime,
+  former_label       varchar(255),
+  former_description text,
+  former_imports     text,
   fk_user_creat      integer NOT NULL,
   fk_user_modif      integer
 ) ENGINE=innodb;
