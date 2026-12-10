@@ -35,7 +35,7 @@ class modDigiBoard extends DolibarrModules
     /**
      * @var int[] Minimum version of Saturne required by module, same format as need_dolibarr_version: checked by init() and by the Saturne index page
      */
-    public $need_saturne_version = [23, 13, 0];
+    public $need_saturne_version = [23, 14, 0];
 
     /**
      * Constructor. Define names, constants, directories, boxes, permissions
@@ -83,7 +83,7 @@ class modDigiBoard extends DolibarrModules
         $this->editor_url  = 'https://evarisk.com';
 
         // Possible values for version are: 'development', 'experimental', 'dolibarr', 'dolibarr_deprecated' or a version string like 'x.y.z'
-        $this->version = '23.3.2';
+        $this->version = '23.4.0';
 
         // Url to the file with your last numberversion of this module
         //$this->url_last_version = 'http://www.example.com/versionmodule.txt';
@@ -326,6 +326,37 @@ class modDigiBoard extends DolibarrModules
             'target'   => '',
             'user'     => 0,
         ];
+
+        $this->menu[$r++] = [
+            'fk_menu'  => 'fk_mainmenu=digiboard',
+            'type'     => 'left',
+            'titre'    => '<i class="fas fa-book pictofixedwidth" style="padding-right: 4px;"></i>' . $langs->transnoentities('SharedRiskLibraryMenu'),
+            'mainmenu' => 'digiboard',
+            'leftmenu' => 'digiboardsharedrisklibrary',
+            'url'      => '/digiboard/view/risklibrary.php',
+            'langs'    => 'digiboard@digiboard',
+            'position' => 1000 + $r,
+            'enabled'  => '$conf->digiboard->enabled && $conf->digiriskdolibarr->enabled',
+            'perms'    => '$user->rights->digiboard->read && $user->rights->digiriskdolibarr->risk->read',
+            'target'   => '',
+            'user'     => 0,
+        ];
+
+        $this->menu[$r++] = [
+            'fk_menu'  => 'fk_mainmenu=digiboard',
+            'type'     => 'left',
+            // The core splits a title on its slashes and keeps two parts: that of « GP/UT » goes as an entity
+            'titre'    => '<i class="fas fa-sitemap pictofixedwidth" style="padding-right: 4px;"></i>' . str_replace('/', '&#47;', $langs->transnoentities('ElementLibraryMenu')),
+            'mainmenu' => 'digiboard',
+            'leftmenu' => 'digiboardelementlibrary',
+            'url'      => '/digiboard/view/elementlibrary.php',
+            'langs'    => 'digiboard@digiboard',
+            'position' => 1000 + $r,
+            'enabled'  => '$conf->digiboard->enabled && $conf->digiriskdolibarr->enabled',
+            'perms'    => '$user->rights->digiboard->read && $user->rights->digiriskdolibarr->risk->read',
+            'target'   => '',
+            'user'     => 0,
+        ];
     }
 
     /**
@@ -348,6 +379,11 @@ class modDigiBoard extends DolibarrModules
         if (versioncompare(explode('.', $saturneVersion), $this->need_saturne_version) < 0) {
             $langs->load('admin'); // activateModuleDependNotSatisfied, not loaded when the Saturne index page runs init()
             $this->error = $langs->trans('activateModuleDependNotSatisfied', $this->name, 'modSaturne >= ' . versiontostring($this->need_saturne_version) . ' (' . ($saturneVersion ?: '-') . ')', $this->name);
+            return -1;
+        }
+
+        // Tables of the shared risk library (#149)
+        if ($this->_load_tables('/digiboard/sql/') <= 0) {
             return -1;
         }
 
