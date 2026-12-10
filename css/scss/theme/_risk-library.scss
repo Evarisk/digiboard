@@ -574,4 +574,86 @@
     font-weight: 600;
     color: $dgb-text-soft;
   }
+
+  /* Change sent in batches: its progress, alone in the footer of the application while it runs */
+  .digiboard-risklibrary-progress {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: $dgb-text-soft;
+
+    &[hidden],
+    [hidden] {
+      display: none;
+    }
+
+    progress {
+      flex: 1;
+      max-width: 320px;
+      height: 8px;
+      border: 0;
+      border-radius: $dgb-radius-pill;
+      background: $dgb-border;
+      appearance: none;
+      overflow: hidden;
+
+      &::-webkit-progress-bar {
+        background: $dgb-border;
+      }
+
+      &::-webkit-progress-value {
+        background: $dgb-primary;
+        transition: width $dgb-transition;
+      }
+
+      &::-moz-progress-bar {
+        background: $dgb-primary;
+      }
+    }
+
+    &.is-interrupted {
+      color: $dgb-warning-text;
+
+      progress::-webkit-progress-value {
+        background: $dgb-warning;
+      }
+
+      progress::-moz-progress-bar {
+        background: $dgb-warning;
+      }
+    }
+  }
+
+  .digiboard-risklibrary-assign.is-running .digiboard-risklibrary-assign-footer > :not(.digiboard-risklibrary-progress) {
+    display: none;
+  }
+
+  /* Risks waiting for a change of their model */
+  .digiboard-risklibrary-sync {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin: 0 0 16px;
+    padding: 12px 18px;
+    border: 1px solid $dgb-warning-line;
+    border-radius: $dgb-radius;
+    background: $dgb-warning-soft;
+    font-weight: 600;
+    color: $dgb-warning-text;
+
+    &.is-running {
+      border-color: $dgb-primary-line;
+      background: $dgb-primary-soft;
+      color: $dgb-text-soft;
+
+      > .digiboard-risklibrary-sync-text,
+      > button {
+        display: none;
+      }
+    }
+  }
 }
