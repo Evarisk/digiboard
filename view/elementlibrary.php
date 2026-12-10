@@ -226,6 +226,9 @@ if ($action === 'importGroupment' && $permissiontoadd) {
     } else {
         $report = digiboard_elementlibrary_import_groupment($db, $user, $groupmentId, $categories);
         setEventMessages($langs->trans('ElementLibraryImportDone', $report['models'], $report['risks']), null, empty($report['errors']) ? 'mesgs' : 'warnings');
+        if ($report['kept'] > 0) {
+            setEventMessages($langs->trans('ElementLibraryImportKept', $report['kept']), null);
+        }
         if (!empty($report['errors'])) {
             setEventMessages('', $report['errors'], 'errors');
         }

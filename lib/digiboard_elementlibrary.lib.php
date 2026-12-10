@@ -761,9 +761,7 @@ function digiboard_elementlibrary_propagate(DoliDB $db, User $user, stdClass $mo
  * @param  stdClass|null   $previous Model to update, null to create one
  * @param  array{ref: string, element_type: string, label: string, description: string, source_entity?: int, fk_source_element?: int} $values Values
  * @param  array<int, int> $risks    Risk models it must carry, source risk (0 if none) by risk model ID
- * @return array{id: int, changed: bool, removed: array<int>, locked: int} ID of the model (<= 0 on error), whether its GP/UT must
- *                                                                        follow, risk models it no longer carries, entities out
- *                                                                        of the rights of the user that kept it from being changed
+ * @return array{id: int, removed: array<int>} ID of the model (<= 0 on error), risk models it no longer carries
  */
 function digiboard_elementlibrary_save_with_risks(DoliDB $db, User $user, ?stdClass $previous, array $values, array $risks): array
 {
@@ -774,22 +772,11 @@ function digiboard_elementlibrary_save_with_risks(DoliDB $db, User $user, ?stdCl
     $plan    = $modelId > 0 ? digiboard_elementlibrary_save_risks($db, $modelId, $previous ? $previous->risks : [], $risks) : -1;
     if (!is_array($plan)) {
         $db->rollback();
-        return ['id' => -1, 'changed' => false, 'removed' => [], 'locked' => 0];
-    }
-
-    $changed = $previous && (!empty($plan['added']) || !empty($plan['removed']) || (string) $values['label'] !== (string) $previous->label || (string) $values['description'] !== (string) $previous->description);
-
-    if ($changed) {
-        // Refused as a whole when some of its GP/UT are out of the rights of the user, as #149 does for the risk models
-        $locked = digiboard_elementlibrary_locked(digiboard_elementlibrary_fetch_links($db)[$modelId] ?? [], digiboard_elementlibrary_entities_by_right($db, $user, 'write')['denied']);
-        if ($locked > 0) {
-            $db->rollback();
-            return ['id' => -1, 'changed' => false, 'removed' => [], 'locked' => $locked];
-        }
+        return ['id' => -1, 'removed' => []];
     }
     $db->commit();
 
-    return ['id' => $modelId, 'changed' => $changed, 'removed' => $plan['removed'], 'locked' => 0];
+    return ['id' => $modelId, 'removed' => $plan['removed']];
 }
 
 /**
@@ -827,15 +814,17 @@ function digiboard_elementlibrary_check(array $models, int $modelId, array $valu
  * Import the GP/UT under a groupment of any entity as GP/UT models, their risks as risk models of #149
  *
  * Each GP/UT right under the groupment gives a model of the same type, label and description; each of its active risks a
- * risk model with its category, description, cotation (brought back to its level) and the labels of its tasks as action
- * plan. A GP/UT or a risk imported before updates its model, and the change goes everywhere. The model remembers the
+ * risk model with its category, description, cotation and the labels of its tasks as action plan. The model remembers the
  * GP/UT and the risks it came from: the GP/UT that imported their shared risks are then proposed for binding.
+ *
+ * Once imported, a model is managed in the library: importing again leaves it as it is and only adds the new GP/UT.
  *
  * @param  DoliDB                           $db          Database handler
  * @param  User                             $user        User importing
  * @param  int                              $groupmentId Groupment whose children are imported
  * @param  array<int, array<string, mixed>> $categories  Danger categories
- * @return array{models: int, risks: int, errors: array<string>} GP/UT models created or updated, risk models, errors
+ * @return array{models: int, kept: int, risks: int, errors: array<string>} GP/UT models created, GP/UT already in the
+ *                                                                           library, risk models created, errors
  */
 function digiboard_elementlibrary_import_groupment(DoliDB $db, User $user, int $groupmentId, array $categories): array
 {
@@ -843,7 +832,7 @@ function digiboard_elementlibrary_import_groupment(DoliDB $db, User $user, int $
 
     dol_include_once('/digiriskdolibarr/class/digiriskelement.class.php');
 
-    $report    = ['models' => 0, 'risks' => 0, 'errors' => []];
+    $report    = ['models' => 0, 'kept' => 0, 'risks' => 0, 'errors' => []];
     $groupment = new DigiriskElement($db);
     if ($groupment->fetch($groupmentId) <= 0 || $groupment->element_type !== 'groupment') {
         $report['errors'][] = $langs->trans('ErrorRecordNotFound');
@@ -852,12 +841,24 @@ function digiboard_elementlibrary_import_groupment(DoliDB $db, User $user, int $
     $entity = (int) $groupment->entity;
     $prefix = 'E' . $entity . '-';
 
+    // The GP/UT that gave a model already, or whose code is taken by one
+    $knownSources = [];
+    $knownRefs    = [];
+    foreach (digiboard_elementlibrary_fetch_all($db) as $model) {
+        $knownSources[$model->fk_source_element] = true;
+        $knownRefs[dol_strtolower($model->ref)]  = true;
+    }
+
     $children = [];
     $sql      = 'SELECT rowid, ref, label, description, element_type FROM ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement';
     $sql     .= ' WHERE fk_parent = ' . (int) $groupment->id . ' AND entity = ' . $entity . ' AND status = 1 ORDER BY ranks ASC, rowid ASC';
     $resql    = $db->query($sql);
     while ($resql && ($obj = $db->fetch_object($resql))) {
-        $children[(int) $obj->rowid] = $obj;
+        if (isset($knownSources[(int) $obj->rowid]) || isset($knownRefs[dol_strtolower($prefix . $obj->ref)])) {
+            $report['kept']++;
+        } else {
+            $children[(int) $obj->rowid] = $obj;
+        }
     }
     if (empty($children)) {
         return $report;
@@ -884,90 +885,64 @@ function digiboard_elementlibrary_import_groupment(DoliDB $db, User $user, int $
         }
     }
 
-    // The risk models, created or updated by their code
+    // The risk models: one of the same code is left as the library has it, as the GP/UT are
     $riskModels = digiboard_risklibrary_fetch_all($db);
     $byRef      = [];
     foreach ($riskModels as $riskModel) {
-        $byRef[dol_strtolower($riskModel->ref)] = $riskModel;
+        $byRef[dol_strtolower($riskModel->ref)] = $riskModel->rowid;
     }
     $riskModelOf = [];
     foreach ($risks as $riskId => $risk) {
+        $ref = $prefix . $risk->ref;
+        if (isset($byRef[dol_strtolower($ref)])) {
+            $riskModelOf[$riskId] = $byRef[dol_strtolower($ref)];
+            continue;
+        }
+
         $description = trim(dol_string_nohtmltag((string) $risk->description, 0));
         $firstLine   = trim((string) strtok($description, "\n"));
         $category    = (int) $risk->category;
         $values      = [
-            'ref'         => $prefix . $risk->ref,
+            'ref'         => $ref,
             'label'       => dol_trunc($firstLine !== '' ? $firstLine : (string) ($categories[$category]['name'] ?? $risk->ref), 120, 'right', 'UTF-8', 1),
             'category'    => $category,
             'description' => $description,
-            'cotation'    => digiboard_risklibrary_cotation_level((int) $risk->cotation),
+            'cotation'    => (int) $risk->cotation,
         ];
-        $previous = $byRef[dol_strtolower($values['ref'])] ?? null;
 
-        // The action plan follows the tasks of the risk: a task of the same label keeps its action
-        $wanted       = array_values(array_unique(array_filter($risk->tasks)));
-        $actionLabels = [];
-        foreach ($previous ? $previous->actions : [] as $actionId => $action) {
-            $index                   = array_search($action->label, $wanted, true);
-            $actionLabels[$actionId] = $index === false ? '' : $action->label;
-            if ($index !== false) {
-                unset($wanted[$index]);
-            }
-        }
-
-        $errors = digiboard_risklibrary_check($riskModels, $categories, $previous ? $previous->rowid : 0, $values);
+        $errors = digiboard_risklibrary_check($riskModels, $categories, 0, $values);
         if (!empty($errors)) {
             $report['errors'][] = $risk->ref . ' : ' . implode(', ', $errors);
             continue;
         }
-        $result = digiboard_risklibrary_save_and_propagate($db, $user, $previous, $values, $actionLabels, array_values($wanted));
+        $result = digiboard_risklibrary_save_and_propagate($db, $user, null, $values, [], array_values(array_unique(array_filter($risk->tasks))));
         if ($result['id'] <= 0) {
-            $report['errors'][] = $risk->ref . ' : ' . ($result['locked'] > 0 ? $langs->trans('ElementLibraryLocked', $result['locked']) : $db->lasterror());
+            $report['errors'][] = $risk->ref . ' : ' . $db->lasterror();
             continue;
         }
         $riskModelOf[$riskId] = $result['id'];
         $report['risks']++;
     }
 
-    // The GP/UT models, found again by the GP/UT they came from, else by their code
-    $models = digiboard_elementlibrary_fetch_all($db);
     foreach ($children as $childId => $child) {
-        $previous = null;
-        foreach ($models as $model) {
-            if ($model->fk_source_element === $childId || strcasecmp($model->ref, $prefix . $child->ref) === 0) {
-                $previous = $model;
-                break;
-            }
-        }
-
-        $wantedRisks = [];
+        $childRisks = [];
         foreach ($risks as $riskId => $risk) {
             if ((int) $risk->fk_element === $childId && isset($riskModelOf[$riskId])) {
-                $wantedRisks[$riskModelOf[$riskId]] = $riskId;
-            }
-        }
-        // A model imported again keeps the risk models added to it by hand
-        foreach ($previous ? $previous->risks : [] as $riskModelId => $sourceRisk) {
-            if (!isset($wantedRisks[$riskModelId]) && ($sourceRisk <= 0 || !isset($risks[$sourceRisk]))) {
-                $wantedRisks[$riskModelId] = $sourceRisk;
+                $childRisks[$riskModelOf[$riskId]] = $riskId;
             }
         }
 
         $values = [
-            'ref'               => $previous ? $previous->ref : $prefix . $child->ref,
+            'ref'               => $prefix . $child->ref,
             'element_type'      => (string) $child->element_type,
             'label'             => (string) $child->label,
             'description'       => (string) $child->description,
             'source_entity'     => $entity,
             'fk_source_element' => $childId,
         ];
-        $saved = digiboard_elementlibrary_save_with_risks($db, $user, $previous, $values, $wantedRisks);
-        if ($saved['id'] <= 0) {
-            $report['errors'][] = $child->ref . ' : ' . ($saved['locked'] > 0 ? $langs->trans('ElementLibraryLocked', $saved['locked']) : $db->lasterror());
+        if (digiboard_elementlibrary_save_with_risks($db, $user, null, $values, $childRisks)['id'] <= 0) {
+            $report['errors'][] = $child->ref . ' : ' . $db->lasterror();
             continue;
-        }
-        if ($saved['changed']) {
-            digiboard_elementlibrary_propagate($db, $user, digiboard_elementlibrary_fetch_all($db)[$saved['id']], $saved['removed']);
         }
         $report['models']++;
     }

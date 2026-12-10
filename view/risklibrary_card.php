@@ -238,6 +238,11 @@ $actionRow = static function (string $name, string $label) use ($langs): string 
 if ($isForm) {
     $edited = $action === 'edit' ? $model : null;
 
+    // The exact cotation of a model imported from a risk stays offered beside those of the standard method
+    if ($edited && !isset($cotations[$edited->cotation])) {
+        $cotations[$edited->cotation] = '';
+        ksort($cotations);
+    }
     $cotationOptions = [];
     foreach ($cotations as $cotation => $levelKey) {
         $cotationOptions[$cotation] = $langs->transnoentities(digiboard_risklibrary_level_labels()[digiboard_risklibrary_level_key($cotation)]) . ' (' . $cotation . ')';

@@ -37,7 +37,8 @@ require_once __DIR__ . '/digiboard.lib.php';
 const DIGIBOARD_RISKLIBRARY_GITHUB_DEFAULT_URL = 'https://raw.githubusercontent.com/Evarisk/digiboard/main/library/risk-library.csv';
 
 /**
- * Cotations a model can carry: the lowest value of each level of the standard method of Digirisk
+ * Cotations offered for a model: those of the standard method of Digirisk. A model imported from a risk carries the exact
+ * cotation of the risk, any from 0 to 100
  *
  * @return array<int, string> Translation key of the level, by cotation
  */
@@ -857,7 +858,8 @@ function digiboard_risklibrary_assess(DoliDB $db, User $user, stdClass $model, R
     $assessment->ref                 = $refEvaluationMod->getNextValue($assessment);
     $assessment->fk_risk             = (int) $risk->id;
     $assessment->cotation            = (int) $model->cotation;
-    $assessment->method              = 'standard';
+    // The standard method only knows its own cotations: Digirisk shows any other one as 0
+    $assessment->method              = isset(digiboard_risklibrary_cotations()[$assessment->cotation]) ? 'standard' : 'advanced';
     $assessment->status              = 1;
     $assessment->comment             = $langs->transnoentities($comment, $model->ref . ' - ' . $model->label);
     $assessment->date_riskassessment = dol_now();
@@ -1229,7 +1231,7 @@ function digiboard_risklibrary_check(array $models, array $categories, int $mode
     if (!isset($categories[$values['category']])) {
         $errors[] = $langs->trans('ErrorFieldRequired', $langs->transnoentities('RiskLibrarySharedCategory'));
     }
-    if (!isset(digiboard_risklibrary_cotations()[$values['cotation']])) {
+    if ($values['cotation'] < 0 || $values['cotation'] > 100) {
         $errors[] = $langs->trans('ErrorFieldRequired', $langs->transnoentities('RiskLibrarySharedCotation'));
     }
 
@@ -1356,7 +1358,7 @@ function digiboard_risklibrary_import_csv(DoliDB $db, User $user, string $conten
             'label'       => $cell('label'),
             'category'    => $category,
             'description' => $cell('description'),
-            'cotation'    => $cotation === '' ? ($previous ? $previous->cotation : 0) : digiboard_risklibrary_cotation_level((int) $cotation),
+            'cotation'    => $cotation === '' ? ($previous ? $previous->cotation : 0) : (int) $cotation,
         ];
 
         // A category given but not found is named, the check alone would only say it is missing
