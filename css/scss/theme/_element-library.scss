@@ -83,6 +83,56 @@
     }
   }
 
+  /* What saving is about to change, alone in the footer of the application until it is confirmed */
+  .digiboard-elementlibrary-recap {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 14px;
+    font-size: 12.5px;
+    color: $dgb-text-soft;
+
+    &[hidden],
+    [hidden] {
+      display: none;
+    }
+  }
+
+  .digiboard-elementlibrary-recap-text {
+    flex: 1 1 320px;
+    line-height: 1.6;
+
+    summary {
+      cursor: pointer;
+    }
+
+    ul {
+      max-height: 180px;
+      margin: 4px 0;
+      padding-left: 18px;
+      overflow: auto;
+    }
+
+    [data-line="changes"] {
+      font-weight: 600;
+    }
+
+    [data-line="undo"] {
+      opacity: 0.8;
+    }
+  }
+
+  .digiboard-elementlibrary-recap-title {
+    font-weight: 700;
+    color: $dgb-warning-text;
+  }
+
+  .digiboard-elementlibrary-batches.is-confirming .digiboard-risklibrary-assign-footer > :not(.digiboard-elementlibrary-recap) {
+    display: none;
+  }
+
   /* While the batches run, only the progress is left in the footer of the application */
   .digiboard-elementlibrary-batches.is-running .digiboard-risklibrary-assign-footer > :not(.digiboard-elementlibrary-progress) {
     display: none;
