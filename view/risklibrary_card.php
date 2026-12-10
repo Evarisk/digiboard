@@ -72,7 +72,7 @@ if (!$model && !in_array($action, ['create', 'addModel'], true)) {
     }
     $action = 'create';
 }
-if (in_array($action, ['create', 'addModel', 'edit', 'updateModel', 'cloneModel', 'deleteModel', 'confirm_deleteModel', 'saveApplication', 'resetCotation', 'confirm_resetCotation'], true) && !$permissiontoadd) {
+if (in_array($action, ['create', 'addModel', 'edit', 'updateModel', 'cloneModel', 'deleteModel', 'confirm_deleteModel', 'saveApplication', 'syncRisks', 'resetCotation', 'confirm_resetCotation'], true) && !$permissiontoadd) {
     accessforbidden();
 }
 
@@ -82,8 +82,8 @@ $entitiesByRight = digiboard_risklibrary_entities_by_right($db, $user, $permissi
 $entities        = $entitiesByRight['granted'];
 
 // A model applied out of these entities is applied here as any other, but its change would rewrite their risks
-$locked = $model ? count(digiboard_risklibrary_locking_entities(digiboard_risklibrary_fetch_links($db)[$model->rowid] ?? [], $entitiesByRight['denied'])) : 0;
-if ($locked > 0 && in_array($action, ['edit', 'updateModel', 'deleteModel', 'confirm_deleteModel', 'resetCotation', 'confirm_resetCotation'], true)) {
+$locked = $model ? count(digiboard_risklibrary_locking_entities(digiboard_risklibrary_fetch_links($db, $model->rowid)[$model->rowid] ?? [], $entitiesByRight['denied'])) : 0;
+if ($locked > 0 && in_array($action, ['edit', 'updateModel', 'deleteModel', 'confirm_deleteModel', 'syncRisks', 'resetCotation', 'confirm_resetCotation'], true)) {
     setEventMessages($langs->trans('RiskLibrarySharedLocked', $locked), null, 'errors');
     header('Location: ' . $cardUrl($model->rowid));
     exit;
@@ -93,7 +93,7 @@ if ($locked > 0 && in_array($action, ['edit', 'updateModel', 'deleteModel', 'con
  * Actions
  */
 
-// Create or update the model with its action plan: its change goes to every risk created from it
+// Create or update the model with its action plan: its change then goes to every risk created from it, in batches
 if (in_array($action, ['addModel', 'updateModel'], true) && !GETPOST('cancel', 'alpha')) {
     $previous = $action === 'updateModel' ? $model : null;
     $values   = [
@@ -115,16 +115,10 @@ if (in_array($action, ['addModel', 'updateModel'], true) && !GETPOST('cancel', '
         $result = digiboard_risklibrary_save_and_propagate($db, $user, $previous, $values, $actionLabels, $newActions);
         if ($result['id'] > 0) {
             setEventMessages($langs->trans('RiskLibrarySharedSaved'), null);
-            if ($result['updated'] > 0) {
-                setEventMessages($langs->trans('RiskLibrarySharedPropagated', $result['updated']), null);
-            }
             if ($result['kept'] > 0) {
                 setEventMessages($langs->trans('RiskLibrarySharedKeptLocal', $result['kept']), null);
             }
-            if ($result['errors'] > 0) {
-                setEventMessages($langs->trans('RiskLibrarySharedPropagateErrors', $result['errors']), null, 'warnings');
-            }
-            header('Location: ' . $cardUrl($result['id']));
+            header('Location: ' . $cardUrl($result['id'], $result['pending'] > 0 ? ['sync' => 1] : []));
             exit;
         }
         setEventMessages($result['locked'] > 0 ? $langs->trans('RiskLibrarySharedLocked', $result['locked']) : $db->lasterror(), null, 'errors');
@@ -164,38 +158,69 @@ if ($action === 'confirm_deleteModel' && $confirm === 'yes' && $model) {
 
 // Bring the risks reassessed in their GP/UT back to the cotation of the model, their own staying in the history
 if ($action === 'confirm_resetCotation' && $confirm === 'yes' && $model) {
-    $counts = digiboard_risklibrary_reset_cotations($db, $user, $model);
-    setEventMessages($langs->trans('RiskLibrarySharedResetDone', $counts['reset']), null, $counts['errors'] > 0 ? 'warnings' : 'mesgs');
-    if ($counts['errors'] > 0) {
-        setEventMessages($langs->trans('RiskLibrarySharedPropagateErrors', $counts['errors']), null, 'warnings');
+    if (digiboard_risklibrary_mark_reset($db, $model) < 0) {
+        setEventMessages($db->lasterror(), null, 'errors');
     }
-    header('Location: ' . $cardUrl($model->rowid));
+    header('Location: ' . $cardUrl($model->rowid, ['sync' => 1]));
     exit;
 }
 
-// Application of the model: a GP/UT checked gets its risk and its tasks, a GP/UT unchecked has its risk archived
-$elements = $model ? digiboard_risklibrary_fetch_elements($db, array_keys($entities)) : [];
-if ($action === 'saveApplication' && $model) {
-    $checked = array_flip(array_map('intval', GETPOST('elements', 'array:int')));
-    $links   = digiboard_risklibrary_fetch_links($db)[$model->rowid] ?? [];
-    $counts  = ['applied' => 0, 'withdrawn' => 0, 'errors' => 0];
+// Bring the risks of the model what it became, in batches
+if ($action === 'syncRisks' && $model && GETPOSTINT('batch') > 0) {
+    digiboard_risklibrary_answer_sync($db, $user, [$model->rowid => $model], ['id' => (string) $model->rowid], $cardUrl($model->rowid));
+}
 
+// Application of the model, in batches: a GP/UT added gets its risk and its tasks, a GP/UT withdrawn has its risk archived
+$elements = $model ? digiboard_risklibrary_fetch_elements($db, array_keys($entities)) : [];
+if ($action === 'saveApplication' && $model && GETPOSTINT('batch') > 0) {
+    $deadline = microtime(true) + DIGIBOARD_RISKLIBRARY_BATCH_SECONDS;
+    $links    = digiboard_risklibrary_fetch_links($db, $model->rowid)[$model->rowid] ?? [];
+    $counts   = ['applied' => 0, 'withdrawn' => 0, 'errors' => 0];
+    $entityOf = [];
     foreach ($elements as $entity => $entityElements) {
-        foreach ($entityElements as $elementId => $element) {
-            $link = $links[$elementId] ?? null;
-            if (isset($checked[$elementId]) && (!$link || !$link->applied || $link->risk_ref === '')) {
-                $result = digiboard_risklibrary_apply($db, $user, $model, (int) $entity, (int) $elementId, $link);
-                $counts[$result > 0 ? 'applied' : 'errors']++;
-            } elseif (!isset($checked[$elementId]) && $link && $link->applied) {
-                $result = digiboard_risklibrary_withdraw($db, $user, $link);
-                $counts[$result > 0 ? 'withdrawn' : 'errors']++;
-            }
+        $entityOf += array_fill_keys(array_keys($entityElements), (int) $entity);
+    }
+
+    // The GP/UT of these entities only, less what a batch whose answer got lost already did
+    $posted  = static fn (string $name): array => array_unique(array_map('intval', explode(',', GETPOST($name, 'intcomma'))));
+    $changes = [];
+    foreach ($posted('add') as $elementId) {
+        if (isset($entityOf[$elementId]) && (empty($links[$elementId]->applied) || $links[$elementId]->risk_ref === '')) {
+            $changes[$elementId] = 'add';
         }
+    }
+    foreach ($posted('remove') as $elementId) {
+        if (isset($entityOf[$elementId]) && !empty($links[$elementId]->applied)) {
+            $changes[$elementId] = 'remove';
+        }
+    }
+    $total = GETPOSTINT('total') ?: count($changes);
+
+    $isFirst = true;
+    foreach ($changes as $elementId => $change) {
+        if (!$isFirst && microtime(true) >= $deadline) {
+            break;
+        }
+        $isFirst = false;
+        unset($changes[$elementId]);
+
+        if ($change === 'add') {
+            $result = digiboard_risklibrary_apply($db, $user, $model, $entityOf[$elementId], $elementId, $links[$elementId] ?? null);
+            $counts[$result > 0 ? 'applied' : 'errors']++;
+        } else {
+            $result = digiboard_risklibrary_withdraw($db, $user, $links[$elementId]);
+            $counts[$result > 0 ? 'withdrawn' : 'errors']++;
+        }
+    }
+    $counts = digiboard_risklibrary_add_counts($counts);
+
+    if (!empty($changes)) {
+        $next = ['action' => 'saveApplication', 'id' => $model->rowid, 'batch' => 1, 'add' => implode(',', array_keys($changes, 'add', true)), 'remove' => implode(',', array_keys($changes, 'remove', true)), 'total' => $total, 'counts' => $counts, 'token' => newToken()];
+        digiboard_risklibrary_answer($db, ['total' => $total, 'left' => count($changes), 'next' => http_build_query($next)]);
     }
 
     setEventMessages($langs->trans('RiskLibrarySharedApplied', $counts['applied'], $counts['withdrawn']), null, $counts['errors'] > 0 ? 'warnings' : 'mesgs');
-    header('Location: ' . $cardUrl($model->rowid));
-    exit;
+    digiboard_risklibrary_answer($db, ['total' => $total, 'left' => 0, 'url' => $cardUrl($model->rowid)]);
 }
 
 /*
@@ -311,8 +336,7 @@ if ($isForm) {
  */
 
 if ($model && !$isForm) {
-    $links      = digiboard_risklibrary_fetch_links($db);
-    $modelLinks = $links[$model->rowid] ?? [];
+    $modelLinks = digiboard_risklibrary_fetch_links($db, $model->rowid)[$model->rowid] ?? [];
 
     // Where the model is applied, the risks reassessed since in their GP/UT, which keep their cotation, and those whose
     // category or description was changed there, which the next change of the model replaces
@@ -385,13 +409,15 @@ if ($model && !$isForm) {
     print '</div>';
     print '</div>';
 
+    print digiboard_risklibrary_sync_band(digiboard_risklibrary_pending($modelLinks), $pageUrl, ['id' => (string) $model->rowid], $permissiontoadd && $locked === 0);
+
     /*
      * Application of the model: the GP/UT of every entity, by entity, in the order of their tree
      */
 
     $riskList = dol_buildpath('/digiboard/view/risk_list.php', 1);
 
-    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-assign" id="digiboard-risklibrary-assign">';
+    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-assign" id="digiboard-risklibrary-assign" autocomplete="off">';
     print '<input type="hidden" name="token" value="' . newToken() . '">';
     print '<input type="hidden" name="action" value="saveApplication">';
     print '<input type="hidden" name="id" value="' . (int) $model->rowid . '">';
@@ -436,7 +462,7 @@ if ($model && !$isForm) {
             $name        = $element->ref . ' - ' . $element->label;
 
             print '<div class="digiboard-risklibrary-element' . ($applied ? ' is-applied' : '') . '" style="--depth: ' . (int) $element->depth . ';" data-search="' . dol_escape_htmltag(dol_strtolower($name)) . '">';
-            print '<label><input type="checkbox" name="elements[]" value="' . (int) $elementId . '"' . ($applied ? ' checked' : '') . ($permissiontoadd ? '' : ' disabled') . '>';
+            print '<label><input type="checkbox" name="elements[]" value="' . (int) $elementId . '"' . ($applied ? ' checked' : '') . ($applied && $link->risk_ref === '' ? ' data-missing="1"' : '') . ($permissiontoadd ? '' : ' disabled') . '>';
             print '<i class="fas ' . ($isGroupment ? 'fa-folder digiboard-risklibrary-icon-groupment' : 'fa-sitemap digiboard-risklibrary-icon-workunit') . '" title="' . dol_escape_htmltag($langs->transnoentities($isGroupment ? 'Groupment' : 'WorkUnit')) . '"></i>';
             print '<span class="digiboard-risklibrary-element-name">' . dol_escape_htmltag($name) . '</span></label>';
             if ($applied && $link->risk_ref !== '') {
@@ -461,6 +487,7 @@ if ($model && !$isForm) {
     }
 
     print '<div class="digiboard-risklibrary-assign-footer">';
+    print digiboard_risklibrary_progress();
     print '<span class="digiboard-risklibrary-checked-count" data-label="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedCheckedCount', '%s')) . '"></span>';
     if ($permissiontoadd) {
         print '<input type="submit" class="button button-save" value="' . dol_escape_htmltag($langs->transnoentities('RiskLibrarySharedSaveApplication')) . '">';
@@ -472,6 +499,7 @@ if ($model && !$isForm) {
 print '</div>'; // end notion-wrapper
 
 print digiboard_risklibrary_category_select_script('category');
+print digiboard_risklibrary_batch_script($model ? $cardUrl($model->rowid) : $pageUrl);
 
 // Action plan lines added, pasted and withdrawn; application tree checked by entity or as shown, filtered and counted
 print '<script>
@@ -597,6 +625,29 @@ print '<script>
     };
     filter.addEventListener("input", applyFilters);
     onlyApplied.addEventListener("change", applyFilters);
+    // Only what changes, in two lists: hundreds of boxes would go beyond the number of fields PHP accepts
+    assign.addEventListener("submit", function (event) {
+        event.preventDefault();
+        var add = [], remove = [], body = new URLSearchParams();
+        boxes.forEach(function (box) {
+            if (box.checked && (!box.defaultChecked || box.dataset.missing)) {
+                add.push(box.value);
+            } else if (!box.checked && box.defaultChecked) {
+                remove.push(box.value);
+            }
+        });
+        ["token", "action", "id"].forEach(function (name) {
+            body.set(name, assign.querySelector("input[name=" + name + "]").value);
+        });
+        body.set("batch", "1");
+        body.set("add", add.join(","));
+        body.set("remove", remove.join(","));
+        assign.classList.add("is-running");
+        assign.querySelectorAll("input[type=checkbox]").forEach(function (box) {
+            box.disabled = true;
+        });
+        window.digiboardBatch(assign.querySelector(".digiboard-risklibrary-progress"), assign.getAttribute("action"), body);
+    });
     count();
 })();
 </script>';
