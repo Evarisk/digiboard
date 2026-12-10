@@ -4,6 +4,12 @@ Description : les risques communs à plusieurs entités se gèrent une seule foi
 
 **Cette version demande Saturne 23.14.0 ou supérieur.**
 
+## 🎬 La nouveauté en vidéo
+
+<a href="https://youtu.be/AKO-KfN9x2g"><img src="https://raw.githubusercontent.com/nicolas-eoxia/digiboard/refs/heads/assets/release-23.4.0/video_poster_23.4.0.jpeg" alt="Les risques communs, gérés une seule fois, en vidéo (46 s)"></a>
+
+*Cliquez sur l'image pour voir la vidéo sur YouTube (46 s).*
+
 ## Nouvelles fonctionnalités et innovations
 
 ### Bibliothèque de risques partagée
