@@ -129,6 +129,12 @@ if ($action === 'export') {
     exit;
 }
 
+// Bring the risks of the models what these became, in batches: those of the models the user can change
+$syncModels = array_filter($models, static fn (stdClass $model): bool => empty($locked[$model->rowid]));
+if ($action === 'syncRisks' && $permissiontoadd && GETPOSTINT('batch') > 0) {
+    digiboard_risklibrary_answer_sync($db, $user, $syncModels, [], $listUrl);
+}
+
 // Delete a model: the risks and the tasks already created stay, the library no longer updates them
 if ($action === 'confirm_deleteModel' && $confirm === 'yes' && $permissiontoadd && isset($models[$modelId])) {
     if (!empty($locked[$modelId])) {
@@ -161,7 +167,7 @@ if (($action === 'importLibrary' || ($action === 'confirm_importGithub' && $conf
     }
     if ($content !== '') {
         $report = digiboard_risklibrary_import_csv($db, $user, $content, $categories);
-        setEventMessages($langs->trans('RiskLibrarySharedImportDone', $report['created'], $report['updated'], $report['risks']), null, empty($report['errors']) ? 'mesgs' : 'warnings');
+        setEventMessages($langs->trans('RiskLibrarySharedImportDone', $report['created'], $report['updated'], $report['pending']), null, empty($report['errors']) ? 'mesgs' : 'warnings');
         if ($report['kept'] > 0) {
             setEventMessages($langs->trans('RiskLibrarySharedKeptLocal', $report['kept']), null);
         }
@@ -169,7 +175,7 @@ if (($action === 'importLibrary' || ($action === 'confirm_importGithub' && $conf
             setEventMessages('', $report['errors'], 'errors');
         }
     }
-    header('Location: ' . $listUrl);
+    header('Location: ' . $listUrl . (!empty($report['pending']) ? '&sync=1' : ''));
     exit;
 }
 
@@ -198,6 +204,10 @@ $buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedImportGithub'), $l
 $buttons .= dolGetButtonTitle($langs->trans('RiskLibrarySharedNewModel'), '', 'fa fa-plus-circle', $cardUrl . '?action=create', '', $permissiontoadd ? 1 : 0);
 print load_fiche_titre($title, $buttons, 'fontawesome_fa-book_fas');
 print '<div class="digiboard-risklibrary-intro">' . $langs->trans('SharedRiskLibraryIntro') . '</div>';
+
+// Risks waiting for a change of their model, after an import for instance
+$syncLinks = array_merge([], ...array_values(array_map('array_values', array_intersect_key($links, $syncModels))));
+print digiboard_risklibrary_sync_band(digiboard_risklibrary_pending($syncLinks), $pageUrl, [], $permissiontoadd);
 
 // Counters of the models by level, which filter the list as those of the simplified risk list
 $levelCounts = array_fill_keys(array_keys($levelLabels), 0);
@@ -418,6 +428,7 @@ print '</div>';
 print '</div>'; // end notion-wrapper
 
 print digiboard_risklibrary_category_select_script('category_id');
+print digiboard_risklibrary_batch_script($pageUrl);
 
 // End of page
 llxFooter();

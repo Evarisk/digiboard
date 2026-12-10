@@ -27,6 +27,7 @@ CREATE TABLE llx_digiboard_risklibrary_element(
   fk_risk         integer,
   applied         smallint DEFAULT 1 NOT NULL,
   date_sync       datetime,
+  sync_status     smallint DEFAULT 0 NOT NULL,
   fk_user_creat   integer NOT NULL,
   fk_user_modif   integer
 ) ENGINE=innodb;

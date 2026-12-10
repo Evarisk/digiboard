@@ -23,6 +23,7 @@ CREATE TABLE llx_digiboard_risklibrary_action(
   fk_risklibrary  integer NOT NULL,
   label           varchar(255) NOT NULL,
   position        integer DEFAULT 0 NOT NULL,
+  removed         smallint DEFAULT 0 NOT NULL,
   fk_user_creat   integer NOT NULL,
   fk_user_modif   integer
 ) ENGINE=innodb;
