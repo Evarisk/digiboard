@@ -371,3 +371,7 @@ ElementLibraryBindNotFound       = The GP/UT %s is not an active GP/UT of the en
 ElementLibraryApplyTitle         = Application of the model %s
 ElementLibraryClose              = Close
 ElementLibraryToChoose           = %s possible GP/UT, to choose: they imported its risks, but nothing points to the right one (other label, several in the entity)
+ElementLibraryProgress           = %s GP/UT of %s. Keep this page open.
+ElementLibraryProgressStart      = Being applied. Keep this page open.
+ElementLibraryInterrupted        = Interrupted at %s GP/UT of %s. What is done is kept.
+ElementLibraryResume             = Resume

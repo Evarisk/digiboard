@@ -92,9 +92,32 @@ foreach ($filterParams as $name => $value) {
 $entities = digiboard_risklibrary_entities($db);
 $elements = digiboard_risklibrary_fetch_elements($db, array_keys($entities));
 
+// A change of many GP/UT comes in batches: the request stops after a few seconds and answers what the next one must post
+$isBatch  = GETPOSTINT('batch') > 0;
+$deadline = $isBatch ? microtime(true) + DIGIBOARD_ELEMENTLIBRARY_BATCH_SECONDS : 0;
+$answer   = static function (array $data) use ($db) {
+    header('Content-Type: application/json');
+    print json_encode($data);
+    $db->close();
+    exit;
+};
+// Counts of the batches before this one, for the report of the last one
+$addCounts = static function (array $counts): array {
+    foreach (GETPOST('counts', 'array:int') as $name => $count) {
+        if (isset($counts[$name])) {
+            $counts[$name] += (int) $count;
+        }
+    }
+
+    return $counts;
+};
+
 /*
  * Actions
  */
+
+$removedRisks = array_map('intval', GETPOST('removed', 'array:int'));
+$elementIds   = array_map('intval', GETPOST('elements', 'array:int'));
 
 // Create or update a model with its risk models: its change goes to every GP/UT linked to it
 if (in_array($action, ['addModel', 'updateModel'], true) && $permissiontoadd && !GETPOST('cancel', 'alpha')) {
@@ -117,25 +140,51 @@ if (in_array($action, ['addModel', 'updateModel'], true) && $permissiontoadd && 
     if ($action === 'updateModel' && !$previous) {
         $errors[] = $langs->trans('ErrorRecordNotFound');
     }
-    if (!empty($errors)) {
+    if (!empty($errors) && $isBatch) {
+        // Posted again as an ordinary form, which comes back with its errors
+        $answer(['resubmit' => true]);
+    } elseif (!empty($errors)) {
         setEventMessages('', $errors, 'errors');
         $action = $previous ? 'edit' : 'create';
     } else {
-        $result = digiboard_elementlibrary_save_and_propagate($db, $user, $previous, $values, $risks);
-        if ($result['id'] > 0) {
-            setEventMessages($langs->trans('RiskLibrarySharedSaved'), null);
-            if ($result['updated'] > 0) {
-                setEventMessages($langs->trans('ElementLibraryPropagated', $result['updated']), null);
-            }
-            if ($result['errors'] > 0) {
-                setEventMessages($langs->trans('ElementLibraryPropagateErrors', $result['errors']), null, 'warnings');
-            }
-            header('Location: ' . $listUrl);
-            exit;
+        $saved = digiboard_elementlibrary_save_with_risks($db, $user, $previous, $values, $risks);
+        if ($saved['id'] > 0) {
+            $modelId      = $saved['id'];
+            $models       = digiboard_elementlibrary_fetch_all($db);
+            $removedRisks = $saved['removed'];
+            $elementIds   = null;
+            $action       = 'propagateModel';
+        } else {
+            setEventMessages($db->lasterror(), null, 'errors');
+            $action = $previous ? 'edit' : 'create';
         }
-        setEventMessages($db->lasterror(), null, 'errors');
-        $action = $previous ? 'edit' : 'create';
     }
+}
+
+// Report of a model on its GP/UT, as it has just been saved or going on with the next batch
+if ($action === 'propagateModel' && $permissiontoadd && isset($models[$modelId])) {
+    $removedRisks = array_values(array_diff($removedRisks, array_keys($models[$modelId]->risks)));
+    $report       = digiboard_elementlibrary_propagate($db, $user, $models[$modelId], $removedRisks, $elementIds, $deadline);
+    $counts       = $addCounts(['updated' => $report['updated'], 'errors' => $report['errors']]);
+    $total        = GETPOSTINT('total') ?: $report['total'];
+
+    if (!empty($report['left'])) {
+        $next = ['action' => 'propagateModel', 'modelid' => $modelId, 'elements' => $report['left'], 'removed' => $removedRisks, 'counts' => $counts, 'total' => $total, 'batch' => 1, 'token' => newToken()];
+        $answer(['total' => $total, 'left' => count($report['left']), 'next' => http_build_query($next + $filterParams)]);
+    }
+
+    setEventMessages($langs->trans('RiskLibrarySharedSaved'), null);
+    if ($counts['updated'] > 0) {
+        setEventMessages($langs->trans('ElementLibraryPropagated', $counts['updated']), null);
+    }
+    if ($counts['errors'] > 0) {
+        setEventMessages($langs->trans('ElementLibraryPropagateErrors', $counts['errors']), null, 'warnings');
+    }
+    if ($isBatch) {
+        $answer(['total' => $total, 'left' => 0, 'url' => $listUrl]);
+    }
+    header('Location: ' . $listUrl);
+    exit;
 }
 
 // Delete a model: its GP/UT and their risks stay, the library no longer updates them
@@ -193,27 +242,21 @@ unset($sourceParents[0]);
 
 // Application of a model: for each entity, keep, withdraw, bind an existing GP/UT or create one
 if ($action === 'saveApplication' && $permissiontoadd && isset($models[$modelId])) {
-    $model      = $models[$modelId];
-    $targets    = GETPOST('target', 'array');
-    $riskLinks  = digiboard_risklibrary_fetch_links($db);
-    $counts     = ['created' => 0, 'bound' => 0, 'withdrawn' => 0, 'unshared' => 0, 'errors' => 0];
+    $model     = $models[$modelId];
+    $targets   = GETPOST('target', 'array');
+    $displayed = GETPOSTINT('displayed');
+    $riskLinks = digiboard_risklibrary_fetch_links($db);
+    $counts    = ['created' => 0, 'bound' => 0, 'withdrawn' => 0, 'unshared' => 0, 'errors' => 0];
 
+    // The entities where something changes
+    $changes = [];
     foreach ($entities as $entity => $entityName) {
         $choice  = isset($targets[$entity]) ? (string) $targets[$entity] : 'keep';
         $link    = $links[$modelId][$entity] ?? null;
         $applied = $link && $link->applied;
-        if ($choice === 'keep') {
-            continue;
+        if ($choice === '' && $applied) {
+            $changes[$entity] = ['withdraw', 0];
         }
-
-        if ($choice === '') {
-            if ($applied) {
-                $result = digiboard_elementlibrary_withdraw($db, $user, $model, $link, $riskLinks);
-                $counts[$result > 0 ? 'withdrawn' : 'errors']++;
-            }
-            continue;
-        }
-
         if (!preg_match('/^(bind|create):(\d+)$/', $choice, $matches)) {
             continue;
         }
@@ -223,31 +266,43 @@ if ($action === 'saveApplication' && $permissiontoadd && isset($models[$modelId]
         $valid             = $mode === 'bind'
             ? isset($entityElements[$target]) && $entityElements[$target]->element_type === $model->element_type && !isset($sourceElements[$target]) && (!isset($linkedElements[$target]) || $linkedElements[$target] === $modelId)
             : $target === 0 || (isset($entityElements[$target]) && $entityElements[$target]->element_type === 'groupment');
-        if (!$valid || ($mode === 'bind' && $applied && $link->fk_element === $target)) {
+        // Nothing to do, or done already by a batch whose answer got lost
+        if (!$valid || ($applied && ($mode === 'bind' ? $link->fk_element === $target : $link->origin === 'created' && $db->jdate($link->date_sync) > $displayed))) {
             continue;
         }
+        $changes[$entity] = [$mode, $target];
+    }
 
-        // Another GP/UT of the entity takes the place of the one linked so far
-        if ($applied) {
-            if (digiboard_elementlibrary_withdraw($db, $user, $model, $link, $riskLinks) <= 0) {
-                $counts['errors']++;
-                continue;
-            }
-            $link->applied = 0;
-            // Its risks were just archived: the same GP/UT restored below must see them so, to restore them too
-            $riskLinks = digiboard_risklibrary_fetch_links($db);
+    $total   = GETPOSTINT('total') ?: count($changes);
+    $results = ['bind' => 'bound', 'create' => 'created', 'withdraw' => 'withdrawn'];
+    $isFirst = true;
+    foreach ($changes as $entity => [$mode, $target]) {
+        if ($isBatch && !$isFirst && microtime(true) >= $deadline) {
+            break;
         }
+        $isFirst = false;
+        unset($changes[$entity]);
 
-        $result = digiboard_elementlibrary_apply($db, $user, $model, (int) $entity, $mode, $target, $link, $riskModels, $riskLinks);
-        $counts[$result['result'] > 0 ? ($mode === 'bind' ? 'bound' : 'created') : 'errors']++;
+        $result = digiboard_elementlibrary_change($db, $user, $model, (int) $entity, $mode, $target, $links[$modelId][$entity] ?? null, $riskModels, $riskLinks);
+        $counts[$result['result'] > 0 ? $results[$mode] : 'errors']++;
         $counts['unshared'] += $result['unshared'];
+    }
+    $counts = $addCounts($counts);
+
+    if (!empty($changes)) {
+        $next = ['action' => 'saveApplication', 'modelid' => $modelId, 'target' => array_intersect_key($targets, $changes), 'displayed' => $displayed, 'counts' => $counts, 'total' => $total, 'batch' => 1, 'token' => newToken()];
+        $answer(['total' => $total, 'left' => count($changes), 'next' => http_build_query($next + $filterParams)]);
     }
 
     setEventMessages($langs->trans('ElementLibraryApplied', $counts['created'], $counts['bound'], $counts['withdrawn']), null, $counts['errors'] > 0 ? 'warnings' : 'mesgs');
     if ($counts['unshared'] > 0) {
         setEventMessages($langs->trans('ElementLibraryUnshared', $counts['unshared']), null);
     }
-    header('Location: ' . $linkUrl(['action' => 'assign', 'modelid' => $modelId]) . '#digiboard-elementlibrary-assign');
+    $assignUrl = $linkUrl(['action' => 'assign', 'modelid' => $modelId]) . '#digiboard-elementlibrary-assign';
+    if ($isBatch) {
+        $answer(['total' => $total, 'left' => 0, 'url' => $assignUrl]);
+    }
+    header('Location: ' . $assignUrl);
     exit;
 }
 
@@ -259,11 +314,17 @@ saturne_header(0, '', $title, $helpUrl);
 
 // A risk model opens on its card in the shared risk library
 $riskCardUrl = dol_buildpath('/digiboard/view/risklibrary_card.php', 1);
-$typeIcon    =static function (string $type) use ($langs, $typeLabels): string {
+$typeIcon    = static function (string $type) use ($langs, $typeLabels): string {
     $isGroupment = $type === 'groupment';
 
     return '<i class="fas ' . ($isGroupment ? 'fa-folder digiboard-risklibrary-icon-groupment' : 'fa-sitemap digiboard-risklibrary-icon-workunit') . '" title="' . dol_escape_htmltag($langs->transnoentities($typeLabels[$type] ?? 'WorkUnit')) . '"></i>';
 };
+
+// Progress of a change sent in batches, shown by the script below
+$progress  = '<div class="digiboard-elementlibrary-progress" hidden data-progress="' . dol_escape_htmltag($langs->transnoentities('ElementLibraryProgress', '%s', '%s')) . '"';
+$progress .= ' data-interrupted="' . dol_escape_htmltag($langs->transnoentities('ElementLibraryInterrupted', '%s', '%s')) . '">';
+$progress .= '<progress></progress><span>' . $langs->trans('ElementLibraryProgressStart') . '</span>';
+$progress .= '<button type="button" class="notion-action-btn" hidden><i class="fas fa-redo"></i> ' . $langs->trans('ElementLibraryResume') . '</button></div>';
 
 if ($action === 'deleteModel' && isset($models[$modelId])) {
     print $form->formconfirm($linkUrl(['modelid' => $modelId]), $langs->trans('RiskLibrarySharedDeleteModel'), $langs->trans('ElementLibraryConfirmDelete', $models[$modelId]->ref . ' - ' . $models[$modelId]->label), 'confirm_deleteModel', '', 'yes', 1);
@@ -335,7 +396,7 @@ if ((($action === 'create') || ($action === 'edit' && isset($models[$modelId])))
     $model        = $action === 'edit' ? $models[$modelId] : null;
     $checkedRisks = GETPOSTISSET('ref') ? array_flip(array_map('intval', GETPOST('risks', 'array:int'))) : ($model ? $model->risks : []);
 
-    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-form" id="digiboard-elementlibrary-form">';
+    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-form' . ($model ? ' digiboard-elementlibrary-batches' : '') . '" id="digiboard-elementlibrary-form">';
     print '<input type="hidden" name="token" value="' . newToken() . '">';
     print '<input type="hidden" name="action" value="' . ($model ? 'updateModel' : 'addModel') . '">';
     print $filterInputs;
@@ -383,6 +444,7 @@ if ((($action === 'create') || ($action === 'edit' && isset($models[$modelId])))
 
     if ($model) {
         print '<div class="digiboard-risklibrary-form-help"><i class="fas fa-sync-alt"></i>' . $langs->trans('ElementLibraryEditHelp') . '</div>';
+        print $progress;
     }
     print '<div class="digiboard-risklibrary-form-footer">';
     print '<a class="button button-cancel" href="' . $listUrl . '">' . $langs->trans('Cancel') . '</a>';
@@ -505,9 +567,10 @@ if ($action === 'assign' && isset($models[$modelId])) {
     $riskLinks  = digiboard_risklibrary_fetch_links($db);
     $proposals  = 0;
 
-    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-assign" id="digiboard-elementlibrary-assign">';
+    print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-assign digiboard-elementlibrary-batches" id="digiboard-elementlibrary-assign" autocomplete="off">';
     print '<input type="hidden" name="token" value="' . newToken() . '">';
     print '<input type="hidden" name="action" value="saveApplication">';
+    print '<input type="hidden" name="displayed" value="' . dol_now() . '">';
     print '<input type="hidden" name="modelid" value="' . $modelId . '">';
     print $filterInputs;
 
@@ -603,6 +666,7 @@ if ($action === 'assign' && isset($models[$modelId])) {
     print '</div>';
 
     print '<div class="digiboard-risklibrary-assign-footer">';
+    print $progress;
     if ($permissiontoadd && $proposals > 0) {
         print '<button type="button" class="notion-action-btn digiboard-elementlibrary-proposals"><i class="fas fa-lightbulb"></i> ' . $langs->trans('ElementLibraryUseProposals', $proposals) . '</button>';
     }
@@ -617,7 +681,7 @@ if ($action === 'assign' && isset($models[$modelId])) {
 
 print '</div>'; // end notion-wrapper
 
-// Risk models filtered in the form; entities filtered, proposals taken and changes counted in the application
+// Risk models filtered in the form; changes sent in batches; entities filtered, proposals taken and changes counted in the application
 print '<script>
 (function () {
     var riskFilter = document.querySelector(".digiboard-elementlibrary-risk-filter");
@@ -632,6 +696,75 @@ print '<script>
             event.target.closest(".digiboard-risklibrary-element").classList.toggle("is-applied", event.target.checked);
         });
     }
+
+    document.querySelectorAll("form.digiboard-elementlibrary-batches").forEach(function (form) {
+        var progress = form.querySelector(".digiboard-elementlibrary-progress"), bar = progress.querySelector("progress"), text = progress.querySelector("span"), resume = progress.querySelector("button");
+        var fields = Array.prototype.filter.call(form.elements, function (field) {
+            return !field.disabled && field !== resume;
+        });
+        var done = 0, total = 0;
+        var show = function (message) {
+            text.textContent = progress.dataset[message].replace("%s", done).replace("%s", total);
+        };
+        var warn = function (event) {
+            event.preventDefault();
+        };
+        var run = function (running) {
+            form.classList.toggle("is-running", running);
+            fields.forEach(function (field) {
+                field.disabled = running;
+            });
+            window[running ? "addEventListener" : "removeEventListener"]("beforeunload", warn);
+        };
+        var post = function (body) {
+            progress.classList.remove("is-interrupted");
+            resume.hidden = true;
+            fetch(form.getAttribute("action"), {method: "POST", body: body, credentials: "same-origin"}).then(function (response) {
+                if (!response.ok) {
+                    throw new Error(response.status);
+                }
+                return response.json();
+            }).then(function (answer) {
+                if (answer.resubmit) {
+                    run(false);
+                    form.submit();
+                    return;
+                }
+                total     = answer.total;
+                done      = total - answer.left;
+                bar.max   = Math.max(total, 1);
+                bar.value = total > 0 ? done : 1;
+                show("progress");
+                if (answer.next) {
+                    post(new URLSearchParams(answer.next));
+                    return;
+                }
+                window.removeEventListener("beforeunload", warn);
+                var url = new URL(answer.url, window.location.href);
+                if (url.pathname + url.search === window.location.pathname + window.location.search) {
+                    window.location.reload();
+                } else {
+                    window.location.assign(url.href);
+                }
+            }).catch(function () {
+                progress.classList.add("is-interrupted");
+                show("interrupted");
+                resume.hidden  = false;
+                resume.onclick = function () {
+                    show("progress");
+                    post(body);
+                };
+            });
+        };
+        form.addEventListener("submit", function (event) {
+            event.preventDefault();
+            var body = new FormData(form);
+            body.append("batch", "1");
+            progress.hidden = false;
+            run(true);
+            post(body);
+        });
+    });
 
     var assign = document.getElementById("digiboard-elementlibrary-assign");
     if (!assign) {

@@ -30,6 +30,9 @@
 
 require_once __DIR__ . '/digiboard_risklibrary.lib.php';
 
+/** Seconds of work after which a batch answers: a model applied to a hundred entities outlasts the time limit of a server */
+const DIGIBOARD_ELEMENTLIBRARY_BATCH_SECONDS = 5;
+
 /**
  * Return the GP/UT models of the library of the current entity, with their risk models
  *
@@ -618,15 +621,59 @@ function digiboard_elementlibrary_withdraw(DoliDB $db, User $user, stdClass $mod
 }
 
 /**
- * Report a change of a GP/UT model on all its GP/UT: label and description, risk models added and withdrawn
+ * Change the GP/UT a model has in an entity, all or nothing: a batch cut short leaves no entity half done
  *
- * @param  DoliDB     $db           Database handler
- * @param  User       $user         User changing the model
- * @param  stdClass   $model        Model as saved, with its risk models
- * @param  array<int> $removedRisks Risk models the model no longer carries
- * @return array{updated: int, errors: int} GP/UT updated, GP/UT in error
+ * @param  DoliDB                           $db         Database handler
+ * @param  User                             $user       User applying the library
+ * @param  stdClass                         $model      GP/UT model
+ * @param  int                              $entity     Entity
+ * @param  string                           $mode       'create', 'bind' or 'withdraw'
+ * @param  int                              $target     Parent groupment for 'create' (0 = root), GP/UT to bind for 'bind'
+ * @param  stdClass|null                    $link       Link of the model in the entity, from digiboard_elementlibrary_fetch_links()
+ * @param  array<int, stdClass>             $riskModels Risk models of the library
+ * @param  array<int, array<int, stdClass>> $riskLinks  Applications of the risk models
+ * @return array{result: int, unshared: int}            result 1 if OK, < 0 on error with the error in the messages
  */
-function digiboard_elementlibrary_propagate(DoliDB $db, User $user, stdClass $model, array $removedRisks): array
+function digiboard_elementlibrary_change(DoliDB $db, User $user, stdClass $model, int $entity, string $mode, int $target, ?stdClass $link, array $riskModels, array $riskLinks): array
+{
+    $result = ['result' => 1, 'unshared' => 0];
+
+    $db->begin();
+
+    if ($link && $link->applied) {
+        // Withdrawn, or another GP/UT of the entity takes the place of the one linked so far
+        $result['result'] = digiboard_elementlibrary_withdraw($db, $user, $model, $link, $riskLinks);
+        $link->applied    = 0;
+        // Its risks were just archived: the same GP/UT restored below must see them so, to restore them too
+        $riskLinks = $mode === 'withdraw' ? $riskLinks : digiboard_risklibrary_fetch_links($db);
+    }
+    if ($result['result'] > 0 && $mode !== 'withdraw') {
+        $result = digiboard_elementlibrary_apply($db, $user, $model, $entity, $mode, $target, $link, $riskModels, $riskLinks);
+    }
+
+    if ($result['result'] <= 0) {
+        $db->rollback();
+        return ['result' => -1, 'unshared' => 0];
+    }
+    $db->commit();
+
+    return $result;
+}
+
+/**
+ * Report a change of a GP/UT model on its GP/UT: label and description, risk models added and withdrawn
+ *
+ * A GP/UT already up to date is left as is: the same batch can be sent again.
+ *
+ * @param  DoliDB          $db           Database handler
+ * @param  User            $user         User changing the model
+ * @param  stdClass        $model        Model as saved, with its risk models
+ * @param  array<int>      $removedRisks Risk models the model no longer carries
+ * @param  array<int>|null $elementIds   GP/UT to update, null for all those linked to the model
+ * @param  float           $deadline     Time to stop at, once a GP/UT is done, 0 to go to the end
+ * @return array{updated: int, errors: int, total: int, left: array<int>} GP/UT updated, in error, to update, left to update
+ */
+function digiboard_elementlibrary_propagate(DoliDB $db, User $user, stdClass $model, array $removedRisks, ?array $elementIds = null, float $deadline = 0): array
 {
     dol_include_once('/digiriskdolibarr/class/digiriskelement.class.php');
     dol_include_once('/digiriskdolibarr/class/riskanalysis/risk.class.php');
@@ -635,39 +682,54 @@ function digiboard_elementlibrary_propagate(DoliDB $db, User $user, stdClass $mo
     $counts     = ['updated' => 0, 'errors' => 0];
     $riskModels = digiboard_risklibrary_fetch_all($db);
     $riskLinks  = digiboard_risklibrary_fetch_links($db);
-
+    $links      = [];
     foreach (digiboard_elementlibrary_fetch_links($db)[(int) $model->rowid] ?? [] as $link) {
+        if ($link->applied && ($elementIds === null || in_array($link->fk_element, $elementIds, true))) {
+            $links[$link->fk_element] = $link;
+        }
+    }
+    $total = count($links);
+
+    foreach ($links as $elementId => $link) {
+        if ($deadline > 0 && count($links) < $total && microtime(true) >= $deadline) {
+            break;
+        }
+        unset($links[$elementId]);
+
         $element = new DigiriskElement($db);
-        if (!$link->applied || $element->fetch($link->fk_element) <= 0 || (int) $element->status !== DigiriskElement::STATUS_VALIDATED) {
+        if ($element->fetch($elementId) <= 0 || (int) $element->status !== DigiriskElement::STATUS_VALIDATED) {
             continue;
         }
 
+        $db->begin();
         $changed = digiboard_elementlibrary_sync_element($db, $user, $model, $element);
         $risks   = digiboard_elementlibrary_apply_risks($db, $user, $model, (int) $element->entity, (int) $element->id, $riskModels, $riskLinks);
         $removed = digiboard_elementlibrary_withdraw_risks($db, $user, $removedRisks, (int) $element->id, $riskLinks);
         if ($changed < 0 || $risks['errors'] > 0 || $removed < 0) {
+            $db->rollback();
             $counts['errors']++;
             continue;
         }
 
         $db->query('UPDATE ' . MAIN_DB_PREFIX . "digiboard_elementlibrary_element SET date_sync = '" . $db->idate(dol_now()) . "' WHERE rowid = " . (int) $link->rowid);
+        $db->commit();
         $counts['updated'] += ($changed + $risks['applied'] + $risks['unshared'] + $removed) > 0 ? 1 : 0;
     }
 
-    return $counts;
+    return $counts + ['total' => $total, 'left' => array_keys($links)];
 }
 
 /**
- * Save a GP/UT model with its risk models and report its change on all its GP/UT
+ * Save a GP/UT model with its risk models
  *
  * @param  DoliDB          $db       Database handler
  * @param  User            $user     User saving the model
  * @param  stdClass|null   $previous Model to update, null to create one
  * @param  array{ref: string, element_type: string, label: string, description: string, source_entity?: int, fk_source_element?: int} $values Values
  * @param  array<int, int> $risks    Risk models it must carry, source risk (0 if none) by risk model ID
- * @return array{id: int, updated: int, errors: int} ID of the model (<= 0 on error), GP/UT updated, GP/UT in error
+ * @return array{id: int, changed: bool, removed: array<int>} ID of the model (<= 0 on error), whether its GP/UT must follow, risk models it no longer carries
  */
-function digiboard_elementlibrary_save_and_propagate(DoliDB $db, User $user, ?stdClass $previous, array $values, array $risks): array
+function digiboard_elementlibrary_save_with_risks(DoliDB $db, User $user, ?stdClass $previous, array $values, array $risks): array
 {
     $values['description'] = str_replace(["\r\n", "\r"], "\n", $values['description']);
 
@@ -676,18 +738,13 @@ function digiboard_elementlibrary_save_and_propagate(DoliDB $db, User $user, ?st
     $plan    = $modelId > 0 ? digiboard_elementlibrary_save_risks($db, $modelId, $previous ? $previous->risks : [], $risks) : -1;
     if (!is_array($plan)) {
         $db->rollback();
-        return ['id' => -1, 'updated' => 0, 'errors' => 0];
+        return ['id' => -1, 'changed' => false, 'removed' => []];
     }
     $db->commit();
 
-    $changed = !empty($plan['added']) || !empty($plan['removed']) || ($previous && ((string) $values['label'] !== (string) $previous->label || (string) $values['description'] !== (string) $previous->description));
-    if (!$previous || !$changed) {
-        return ['id' => $modelId, 'updated' => 0, 'errors' => 0];
-    }
+    $changed = $previous && (!empty($plan['added']) || !empty($plan['removed']) || (string) $values['label'] !== (string) $previous->label || (string) $values['description'] !== (string) $previous->description);
 
-    $model = digiboard_elementlibrary_fetch_all($db)[$modelId];
-
-    return ['id' => $modelId] + digiboard_elementlibrary_propagate($db, $user, $model, $plan['removed']);
+    return ['id' => $modelId, 'changed' => $changed, 'removed' => $plan['removed']];
 }
 
 /**
@@ -859,10 +916,13 @@ function digiboard_elementlibrary_import_groupment(DoliDB $db, User $user, int $
             'source_entity'     => $entity,
             'fk_source_element' => $childId,
         ];
-        $result = digiboard_elementlibrary_save_and_propagate($db, $user, $previous, $values, $wantedRisks);
-        if ($result['id'] <= 0) {
+        $saved = digiboard_elementlibrary_save_with_risks($db, $user, $previous, $values, $wantedRisks);
+        if ($saved['id'] <= 0) {
             $report['errors'][] = $child->ref . ' : ' . $db->lasterror();
             continue;
+        }
+        if ($saved['changed']) {
+            digiboard_elementlibrary_propagate($db, $user, digiboard_elementlibrary_fetch_all($db)[$saved['id']], $saved['removed']);
         }
         $report['models']++;
     }
