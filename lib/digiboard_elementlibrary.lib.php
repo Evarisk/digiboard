@@ -82,8 +82,9 @@ function digiboard_elementlibrary_fetch_all(DoliDB $db): array
  * Return the GP/UT linked to the models, with their ref, label and status as they are now
  *
  * @param  DoliDB                           $db Database handler
- * @return array<int, array<int, stdClass>>     Link (rowid, element_entity, fk_element, origin, applied, ref, label, status),
- *                                              by model ID then entity; ref is empty when the GP/UT is gone
+ * @return array<int, array<int, stdClass>>     Link (rowid, element_entity, fk_element, origin, applied, former_label,
+ *                                              former_description, former_imports, ref, label, status), by model ID then
+ *                                              entity; ref is empty when the GP/UT is gone
  */
 function digiboard_elementlibrary_fetch_links(DoliDB $db): array
 {
@@ -92,6 +93,7 @@ function digiboard_elementlibrary_fetch_links(DoliDB $db): array
     $links = [];
 
     $sql  = 'SELECT l.rowid, l.fk_elementlibrary, l.element_entity, l.fk_element, l.origin, l.applied, l.date_sync,';
+    $sql .= ' l.former_label, l.former_description, l.former_imports,';
     $sql .= ' e.ref, e.label, e.status';
     $sql .= ' FROM ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element l';
     $sql .= ' LEFT JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement e ON e.rowid = l.fk_element';
@@ -404,7 +406,49 @@ function digiboard_elementlibrary_candidates(DoliDB $db, stdClass $model, array 
 }
 
 /**
- * Bring a GP/UT in line with its model: the label and the description of the model are imposed
+ * What binding a GP/UT to a model would take from it, for each GP/UT that has something to lose: imports of the shared
+ * risks the model brings a copy of, a description of its own
+ *
+ * @param  DoliDB     $db        Database handler
+ * @param  stdClass   $model     GP/UT model
+ * @param  array<int> $entityIds Entities
+ * @return array<int, array{imports: int, description: bool}> Imports withdrawn and description replaced, by GP/UT ID
+ */
+function digiboard_elementlibrary_losses(DoliDB $db, stdClass $model, array $entityIds): array
+{
+    $losses = [];
+    if (empty($entityIds)) {
+        return $losses;
+    }
+    $ofEntities = 'e.status = 1 AND e.entity IN (' . implode(',', array_map('intval', $entityIds)) . ')';
+
+    $sourceRisks = array_filter($model->risks);
+    if (!empty($sourceRisks)) {
+        $sql   = 'SELECT e.rowid, COUNT(*) AS nb FROM ' . MAIN_DB_PREFIX . 'element_element ee';
+        $sql  .= ' INNER JOIN ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement e ON e.rowid = ee.fk_target AND ' . $ofEntities;
+        $sql  .= " WHERE ee.sourcetype = 'digiriskdolibarr_risk' AND ee.targettype = 'digiriskdolibarr_digiriskelement'";
+        $sql  .= ' AND ee.fk_source IN (' . implode(',', array_map('intval', $sourceRisks)) . ') GROUP BY e.rowid';
+        $resql = $db->query($sql);
+        while ($resql && ($obj = $db->fetch_object($resql))) {
+            $losses[(int) $obj->rowid] = ['imports' => (int) $obj->nb, 'description' => false];
+        }
+    }
+
+    if ($model->description !== '') {
+        $sql   = 'SELECT e.rowid FROM ' . MAIN_DB_PREFIX . 'digiriskdolibarr_digiriskelement e WHERE ' . $ofEntities;
+        $sql  .= " AND e.description <> '' AND e.description <> '" . $db->escape($model->description) . "'";
+        $resql = $db->query($sql);
+        while ($resql && ($obj = $db->fetch_object($resql))) {
+            $losses[(int) $obj->rowid] = ['imports' => $losses[(int) $obj->rowid]['imports'] ?? 0, 'description' => true];
+        }
+    }
+
+    return $losses;
+}
+
+/**
+ * Bring a GP/UT in line with its model: the label and the description of the model are imposed, but for an empty
+ * description, which leaves the GP/UT its own
  *
  * @param  DoliDB          $db      Database handler
  * @param  User            $user    User applying the library
@@ -414,13 +458,14 @@ function digiboard_elementlibrary_candidates(DoliDB $db, stdClass $model, array 
  */
 function digiboard_elementlibrary_sync_element(DoliDB $db, User $user, stdClass $model, DigiriskElement $element): int
 {
-    if ((string) $element->label === (string) $model->label && (string) $element->description === (string) $model->description) {
+    $description = (string) ($model->description !== '' ? $model->description : $element->description);
+    if ((string) $element->label === (string) $model->label && (string) $element->description === $description) {
         return 0;
     }
 
-    return digiboard_elementlibrary_in_entity($db, (int) $element->entity, function () use ($user, $model, $element) {
+    return digiboard_elementlibrary_in_entity($db, (int) $element->entity, function () use ($user, $model, $element, $description) {
         $element->label       = (string) $model->label;
-        $element->description = (string) $model->description;
+        $element->description = $description;
         if ($element->update($user) <= 0) {
             setEventMessages($element->error, $element->errors, 'errors');
             return -1;
@@ -483,7 +528,8 @@ function digiboard_elementlibrary_create_element(DoliDB $db, User $user, stdClas
  */
 function digiboard_elementlibrary_apply_risks(DoliDB $db, User $user, stdClass $model, int $entity, int $elementId, array $riskModels, array $riskLinks): array
 {
-    $counts = ['applied' => 0, 'unshared' => 0, 'errors' => 0];
+    $counts   = ['applied' => 0, 'unshared' => 0, 'errors' => 0];
+    $unshared = [];
 
     foreach ($model->risks as $riskModelId => $sourceRisk) {
         if (!isset($riskModels[$riskModelId])) {
@@ -503,10 +549,20 @@ function digiboard_elementlibrary_apply_risks(DoliDB $db, User $user, stdClass $
             $sql  = 'DELETE FROM ' . MAIN_DB_PREFIX . "element_element WHERE sourcetype = 'digiriskdolibarr_risk' AND fk_source = " . (int) $sourceRisk;
             $sql .= " AND targettype = 'digiriskdolibarr_digiriskelement' AND fk_target = " . $elementId;
             $resql = $db->query($sql);
-            if ($resql) {
-                $counts['unshared'] += (int) $db->affected_rows($resql);
+            if ($resql && $db->affected_rows($resql) > 0) {
+                $unshared[] = (int) $sourceRisk;
             }
         }
+    }
+
+    if (!empty($unshared)) {
+        // Kept on the link, to be given back when the model is withdrawn from the GP/UT
+        $sql  = 'UPDATE ' . MAIN_DB_PREFIX . "digiboard_elementlibrary_element SET former_imports = CONCAT_WS(',', former_imports, '" . implode(',', $unshared) . "')";
+        $sql .= ' WHERE fk_element = ' . $elementId . ' AND fk_elementlibrary = ' . (int) $model->rowid;
+        if (!$db->query($sql)) {
+            $counts['errors']++;
+        }
+        $counts['unshared'] = count($unshared);
     }
 
     return $counts;
@@ -593,6 +649,16 @@ function digiboard_elementlibrary_apply(DoliDB $db, User $user, stdClass $model,
         }
     }
 
+    // What binding replaces in the GP/UT, given back when the model is withdrawn from it; its imports follow with the risks
+    $former = 'former_label = NULL, former_description = NULL, former_imports = NULL';
+    $values = 'NULL, NULL';
+    if ($mode === 'bind') {
+        $label       = "'" . $db->escape((string) $element->label) . "'";
+        $description = "'" . $db->escape((string) $element->description) . "'";
+        $former      = 'former_label = ' . $label . ', former_description = ' . $description . ', former_imports = NULL';
+        $values      = $label . ', ' . $description;
+    }
+
     if (digiboard_elementlibrary_sync_element($db, $user, $model, $element) < 0) {
         return ['result' => -1, 'unshared' => 0];
     }
@@ -604,11 +670,11 @@ function digiboard_elementlibrary_apply(DoliDB $db, User $user, stdClass $model,
         $link = null;
     }
     if ($link) {
-        $sql  = 'UPDATE ' . MAIN_DB_PREFIX . "digiboard_elementlibrary_element SET applied = 1, origin = '" . $origin . "',";
+        $sql  = 'UPDATE ' . MAIN_DB_PREFIX . "digiboard_elementlibrary_element SET applied = 1, origin = '" . $origin . "', " . $former . ',';
         $sql .= " date_sync = '" . $db->idate(dol_now()) . "', fk_user_modif = " . (int) $user->id . ' WHERE rowid = ' . (int) $link->rowid;
     } else {
-        $sql  = 'INSERT INTO ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element (entity, date_creation, fk_elementlibrary, element_entity, fk_element, origin, applied, date_sync, fk_user_creat)';
-        $sql .= ' VALUES (' . (int) $conf->entity . ", '" . $db->idate(dol_now()) . "', " . (int) $model->rowid . ', ' . $entity . ', ' . (int) $element->id . ", '" . $origin . "', 1, '" . $db->idate(dol_now()) . "', " . (int) $user->id . ')';
+        $sql  = 'INSERT INTO ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element (entity, date_creation, fk_elementlibrary, element_entity, fk_element, origin, applied, date_sync, former_label, former_description, fk_user_creat)';
+        $sql .= ' VALUES (' . (int) $conf->entity . ", '" . $db->idate(dol_now()) . "', " . (int) $model->rowid . ', ' . $entity . ', ' . (int) $element->id . ", '" . $origin . "', 1, '" . $db->idate(dol_now()) . "', " . $values . ', ' . (int) $user->id . ')';
     }
     if (!$db->query($sql)) {
         setEventMessages($db->lasterror(), null, 'errors');
@@ -621,15 +687,69 @@ function digiboard_elementlibrary_apply(DoliDB $db, User $user, stdClass $model,
 }
 
 /**
+ * Give a bound GP/UT back what binding it took: its label, its description and its imports of shared risks
+ *
+ * A label or a description changed in the GP/UT since, no longer the one of the model, stays. An import whose risk is
+ * gone or archived since does not come back.
+ *
+ * @param  DoliDB          $db      Database handler
+ * @param  User            $user    User applying the library
+ * @param  stdClass        $model   GP/UT model
+ * @param  stdClass        $link    Link of the model to the GP/UT, from digiboard_elementlibrary_fetch_links()
+ * @param  DigiriskElement $element GP/UT
+ * @return int                      Imports given back, < 0 on error
+ */
+function digiboard_elementlibrary_give_back(DoliDB $db, User $user, stdClass $model, stdClass $link, DigiriskElement $element): int
+{
+    $former = [];
+    foreach (['label' => $link->former_label, 'description' => $link->former_description] as $field => $value) {
+        if ($value !== null && (string) $element->$field === (string) $model->$field && (string) $element->$field !== (string) $value) {
+            $former[$field] = (string) $value;
+        }
+    }
+    if (!empty($former)) {
+        $result = digiboard_elementlibrary_in_entity($db, (int) $element->entity, function () use ($user, $element, $former) {
+            foreach ($former as $field => $value) {
+                $element->$field = $value;
+            }
+
+            return $element->update($user);
+        });
+        if ($result <= 0) {
+            setEventMessages($element->error, $element->errors, 'errors');
+            return -1;
+        }
+    }
+
+    $imports = array_filter(array_map('intval', explode(',', (string) $link->former_imports)));
+    if (empty($imports)) {
+        return 0;
+    }
+
+    $sql   = 'INSERT INTO ' . MAIN_DB_PREFIX . 'element_element (fk_source, sourcetype, fk_target, targettype)';
+    $sql  .= " SELECT r.rowid, 'digiriskdolibarr_risk', " . (int) $element->id . ", 'digiriskdolibarr_digiriskelement'";
+    $sql  .= ' FROM ' . MAIN_DB_PREFIX . 'digiriskdolibarr_risk r WHERE r.status = 1 AND r.rowid IN (' . implode(',', $imports) . ')';
+    $sql  .= ' AND NOT EXISTS (SELECT ee.rowid FROM ' . MAIN_DB_PREFIX . "element_element ee WHERE ee.sourcetype = 'digiriskdolibarr_risk'";
+    $sql  .= " AND ee.targettype = 'digiriskdolibarr_digiriskelement' AND ee.fk_source = r.rowid AND ee.fk_target = " . (int) $element->id . ')';
+    $resql = $db->query($sql);
+    if (!$resql) {
+        setEventMessages($db->lasterror(), null, 'errors');
+        return -1;
+    }
+
+    return (int) $db->affected_rows($resql);
+}
+
+/**
  * Withdraw a GP/UT model from an entity: its risks are archived; the GP/UT it created is archived too and kept to be
- * restored, the GP/UT it bound stays, only detached
+ * restored, the GP/UT it bound stays and gets back what binding took from it
  *
  * @param  DoliDB                           $db        Database handler
  * @param  User                             $user      User applying the library
  * @param  stdClass                         $model     GP/UT model
  * @param  stdClass                         $link      Link of the model in the entity
  * @param  array<int, array<int, stdClass>> $riskLinks Applications of the risk models
- * @return int                                         1 if OK, < 0 on error
+ * @return int                                         Imports of shared risks given back, < 0 on error
  */
 function digiboard_elementlibrary_withdraw(DoliDB $db, User $user, stdClass $model, stdClass $link, array $riskLinks): int
 {
@@ -640,18 +760,26 @@ function digiboard_elementlibrary_withdraw(DoliDB $db, User $user, stdClass $mod
         return -1;
     }
 
-    $element = new DigiriskElement($db);
-    if ($link->origin === 'created' && $element->fetch($link->fk_element) > 0 && (int) $element->status === DigiriskElement::STATUS_VALIDATED) {
-        $result = digiboard_elementlibrary_in_entity($db, (int) $element->entity, function () use ($user, $element) {
-            return $element->archive($user);
-        });
-        if ($result <= 0) {
-            setEventMessages($element->error, $element->errors, 'errors');
-            return -1;
+    $reshared = 0;
+    $element  = new DigiriskElement($db);
+    if ($element->fetch($link->fk_element) > 0 && (int) $element->status === DigiriskElement::STATUS_VALIDATED) {
+        if ($link->origin === 'created') {
+            $result = digiboard_elementlibrary_in_entity($db, (int) $element->entity, function () use ($user, $element) {
+                return $element->archive($user);
+            });
+            if ($result <= 0) {
+                setEventMessages($element->error, $element->errors, 'errors');
+                return -1;
+            }
+        } else {
+            $reshared = digiboard_elementlibrary_give_back($db, $user, $model, $link, $element);
+            if ($reshared < 0) {
+                return -1;
+            }
         }
     }
 
-    return $db->query('UPDATE ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element SET applied = 0, fk_user_modif = ' . (int) $user->id . ' WHERE rowid = ' . (int) $link->rowid) ? 1 : -1;
+    return $db->query('UPDATE ' . MAIN_DB_PREFIX . 'digiboard_elementlibrary_element SET applied = 0, fk_user_modif = ' . (int) $user->id . ' WHERE rowid = ' . (int) $link->rowid) ? $reshared : -1;
 }
 
 /**
@@ -666,17 +794,20 @@ function digiboard_elementlibrary_withdraw(DoliDB $db, User $user, stdClass $mod
  * @param  stdClass|null                    $link       Link of the model in the entity, from digiboard_elementlibrary_fetch_links()
  * @param  array<int, stdClass>             $riskModels Risk models of the library
  * @param  array<int, array<int, stdClass>> $riskLinks  Applications of the risk models
- * @return array{result: int, unshared: int}            result 1 if OK, < 0 on error with the error in the messages
+ * @return array{result: int, unshared: int, reshared: int} result 1 if OK, < 0 on error with the error in the messages;
+ *                                                          imports of shared risks withdrawn, and given back
  */
 function digiboard_elementlibrary_change(DoliDB $db, User $user, stdClass $model, int $entity, string $mode, int $target, ?stdClass $link, array $riskModels, array $riskLinks): array
 {
-    $result = ['result' => 1, 'unshared' => 0];
+    $result   = ['result' => 1, 'unshared' => 0];
+    $reshared = 0;
 
     $db->begin();
 
     if ($link && $link->applied) {
         // Withdrawn, or another GP/UT of the entity takes the place of the one linked so far
-        $result['result'] = digiboard_elementlibrary_withdraw($db, $user, $model, $link, $riskLinks);
+        $reshared         = digiboard_elementlibrary_withdraw($db, $user, $model, $link, $riskLinks);
+        $result['result'] = $reshared < 0 ? -1 : 1;
         $link->applied    = 0;
         // Its risks were just archived: the same GP/UT restored below must see them so, to restore them too
         $riskLinks = $mode === 'withdraw' ? $riskLinks : digiboard_risklibrary_fetch_links($db);
@@ -687,11 +818,11 @@ function digiboard_elementlibrary_change(DoliDB $db, User $user, stdClass $model
 
     if ($result['result'] <= 0) {
         $db->rollback();
-        return ['result' => -1, 'unshared' => 0];
+        return ['result' => -1, 'unshared' => 0, 'reshared' => 0];
     }
     $db->commit();
 
-    return $result;
+    return $result + ['reshared' => $reshared];
 }
 
 /**

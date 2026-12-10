@@ -264,7 +264,7 @@ if ($action === 'saveApplication' && $permissiontoadd && isset($models[$modelId]
     $targets   = GETPOST('target', 'array');
     $displayed = GETPOSTINT('displayed');
     $riskLinks = digiboard_risklibrary_fetch_links($db);
-    $counts    = ['created' => 0, 'bound' => 0, 'withdrawn' => 0, 'unshared' => 0, 'errors' => 0];
+    $counts    = ['created' => 0, 'bound' => 0, 'withdrawn' => 0, 'unshared' => 0, 'reshared' => 0, 'errors' => 0];
 
     // The entities where something changes
     $changes = [];
@@ -304,6 +304,7 @@ if ($action === 'saveApplication' && $permissiontoadd && isset($models[$modelId]
         $result = digiboard_elementlibrary_change($db, $user, $model, (int) $entity, $mode, $target, $links[$modelId][$entity] ?? null, $riskModels, $riskLinks);
         $counts[$result['result'] > 0 ? $results[$mode] : 'errors']++;
         $counts['unshared'] += $result['unshared'];
+        $counts['reshared'] += $result['reshared'];
     }
     $counts = $addCounts($counts);
 
@@ -315,6 +316,9 @@ if ($action === 'saveApplication' && $permissiontoadd && isset($models[$modelId]
     setEventMessages($langs->trans('ElementLibraryApplied', $counts['created'], $counts['bound'], $counts['withdrawn']), null, $counts['errors'] > 0 ? 'warnings' : 'mesgs');
     if ($counts['unshared'] > 0) {
         setEventMessages($langs->trans('ElementLibraryUnshared', $counts['unshared']), null);
+    }
+    if ($counts['reshared'] > 0) {
+        setEventMessages($langs->trans('ElementLibraryReshared', $counts['reshared']), null);
     }
     $assignUrl = $linkUrl(['action' => 'assign', 'modelid' => $modelId]) . '#digiboard-elementlibrary-assign';
     if ($isBatch) {
@@ -585,7 +589,17 @@ if ($action === 'assign' && isset($models[$modelId])) {
     $excluded   = array_diff_key($linkedElements, array_filter($linkedElements, static fn ($id) => $id === $modelId)) + $sourceElements;
     $candidates = digiboard_elementlibrary_candidates($db, $model, $models, array_keys($entities), $excluded);
     $riskLinks  = digiboard_risklibrary_fetch_links($db);
+    $losses     = digiboard_elementlibrary_losses($db, $model, array_keys($entities));
     $proposals  = 0;
+
+    // Choice of a GP/UT to bind, with what binding changes in it, for the recap shown before saving
+    $bindOption = static function (stdClass $element, string $text) use ($model, $losses): string {
+        $loss = $losses[$element->rowid] ?? ['imports' => 0, 'description' => false];
+        $out  = '<option value="bind:' . (int) $element->rowid . '" data-imports="' . $loss['imports'] . '" data-description="' . (int) $loss['description'] . '"';
+        $out .= (string) $element->label !== (string) $model->label ? ' data-renamed="' . dol_escape_htmltag($element->ref . ' - ' . $element->label) . '"' : '';
+
+        return $out . '>' . $text . '</option>';
+    };
 
     print '<form method="POST" action="' . $pageUrl . '" class="digiboard-risklibrary-assign digiboard-elementlibrary-batches" id="digiboard-elementlibrary-assign" autocomplete="off">';
     print '<input type="hidden" name="token" value="' . newToken() . '">';
@@ -621,7 +635,7 @@ if ($action === 'assign' && isset($models[$modelId])) {
         $proposals       += $proposal !== '' ? 1 : 0;
         $search           = dol_strtolower((string) $entityName . ' ' . ($link->ref ?? '') . ' ' . ($link->label ?? ''));
 
-        print '<tr data-search="' . dol_escape_htmltag($search) . '">';
+        print '<tr data-search="' . dol_escape_htmltag($search) . '" data-entity="' . dol_escape_htmltag((string) $entityName) . '">';
         print '<td class="nowraponall"><i class="fas fa-building opacitymedium pictofixedwidth"></i>' . dol_escape_htmltag((string) $entityName) . '</td>';
 
         // What the entity has now
@@ -661,7 +675,7 @@ if ($action === 'assign' && isset($models[$modelId])) {
                     continue;
                 }
                 $reason = $candidate['reason'] === 'shared' ? $langs->transnoentities('ElementLibraryProposedShared', $candidate['count']) : $langs->transnoentities('ElementLibraryProposedLabel');
-                print '<option value="bind:' . (int) $elementId . '">' . dol_escape_htmltag($entityElements[$elementId]->ref . ' - ' . $entityElements[$elementId]->label . ' (' . $reason . ')') . '</option>';
+                print $bindOption($entityElements[$elementId], dol_escape_htmltag($entityElements[$elementId]->ref . ' - ' . $entityElements[$elementId]->label . ' (' . $reason . ')'));
             }
             print '</optgroup>';
         }
@@ -677,7 +691,7 @@ if ($action === 'assign' && isset($models[$modelId])) {
         if (!empty($others)) {
             print '<optgroup label="' . dol_escape_htmltag($langs->transnoentities('ElementLibraryBindOther')) . '">';
             foreach ($others as $elementId => $element) {
-                print '<option value="bind:' . (int) $elementId . '">' . str_repeat('&nbsp;&nbsp;', (int) $element->depth) . dol_escape_htmltag($element->ref . ' - ' . $element->label) . '</option>';
+                print $bindOption($element, str_repeat('&nbsp;&nbsp;', (int) $element->depth) . dol_escape_htmltag($element->ref . ' - ' . $element->label));
             }
             print '</optgroup>';
         }
@@ -690,6 +704,30 @@ if ($action === 'assign' && isset($models[$modelId])) {
 
     print '<div class="digiboard-risklibrary-assign-footer">';
     print $progress;
+    // What saving is about to do, to confirm: filled in by the script below
+    if ($permissiontoadd) {
+        $recapLines = [
+            'changes'      => $langs->transnoentities('ElementLibraryApplied', '%s', '%s', '%s'),
+            'renamed'      => $langs->transnoentities('ElementLibraryRecapRenamed', '%s', $model->label),
+            'descriptions' => $langs->transnoentities('ElementLibraryRecapDescriptions', '%s'),
+            'imports'      => $langs->transnoentities('ElementLibraryUnshared', '%s'),
+            'undo'         => $langs->transnoentities('ElementLibraryRecapUndo'),
+        ];
+        print '<div class="digiboard-elementlibrary-recap" hidden>';
+        print '<div class="digiboard-elementlibrary-recap-text">';
+        print '<div class="digiboard-elementlibrary-recap-title">' . $langs->trans('ElementLibraryRecap') . '</div>';
+        foreach ($recapLines as $line => $text) {
+            if ($line === 'renamed') {
+                print '<details data-line="renamed" data-text="' . dol_escape_htmltag($text) . '"><summary></summary><ul></ul></details>';
+            } else {
+                print '<div data-line="' . $line . '" data-text="' . dol_escape_htmltag($text) . '"></div>';
+            }
+        }
+        print '</div>';
+        print '<button type="button" class="notion-action-btn digiboard-elementlibrary-recap-back">' . $langs->trans('ElementLibraryRecapBack') . '</button>';
+        print '<input type="submit" class="button button-save digiboard-elementlibrary-recap-confirm" value="' . dol_escape_htmltag($langs->transnoentities('ElementLibraryRecapConfirm')) . '">';
+        print '</div>';
+    }
     if ($permissiontoadd && $proposals > 0) {
         print '<button type="button" class="notion-action-btn digiboard-elementlibrary-proposals"><i class="fas fa-lightbulb"></i> ' . $langs->trans('ElementLibraryUseProposals', $proposals) . '</button>';
     }
@@ -781,6 +819,9 @@ print '<script>
         };
         form.addEventListener("submit", function (event) {
             event.preventDefault();
+            if (form.digiboardConfirm && !form.digiboardConfirm()) {
+                return;
+            }
             var body = new FormData(form);
             body.append("batch", "1");
             progress.hidden = false;
@@ -801,6 +842,71 @@ print '<script>
         counter.textContent = changed > 0 ? counter.dataset.label.replace("%s", changed) : "";
     };
     assign.addEventListener("change", count);
+
+    // Saving many GP/UT at once shows first what it changes in them, to confirm
+    var recap = assign.querySelector(".digiboard-elementlibrary-recap");
+    if (recap) {
+        var confirming = function (shown) {
+            recap.hidden = !shown;
+            assign.classList.toggle("is-confirming", shown);
+        };
+        var setLine = function (name, values) {
+            var line = recap.querySelector("[data-line=" + name + "]"), text = line.dataset.text;
+            values.forEach(function (value) {
+                text = text.replace("%s", value);
+            });
+            (line.querySelector("summary") || line).textContent = text;
+            line.hidden = !values.some(function (value) {
+                return value > 0;
+            });
+        };
+        assign.digiboardConfirm = function () {
+            if (assign.classList.contains("is-confirming")) {
+                confirming(false);
+                return true;
+            }
+            var created = 0, bound = 0, withdrawn = 0, descriptions = 0, imports = 0, renamed = [];
+            selects.forEach(function (select) {
+                var option = select.options[select.selectedIndex];
+                if (option.defaultSelected) {
+                    return;
+                }
+                if (select.value.indexOf("bind:") === 0) {
+                    bound++;
+                    descriptions += Number(option.dataset.description);
+                    imports      += Number(option.dataset.imports);
+                    if (option.dataset.renamed) {
+                        renamed.push(select.closest("tr").dataset.entity + " : " + option.dataset.renamed);
+                    }
+                } else if (select.value.indexOf("create:") === 0) {
+                    created++;
+                } else {
+                    withdrawn++;
+                }
+            });
+            if (created + bound + withdrawn === 0) {
+                return true;
+            }
+            setLine("changes", [created, bound, withdrawn]);
+            setLine("renamed", [renamed.length]);
+            setLine("descriptions", [descriptions]);
+            setLine("imports", [imports]);
+            setLine("undo", [bound]);
+            recap.querySelector("ul").replaceChildren.apply(recap.querySelector("ul"), renamed.map(function (text) {
+                var item = document.createElement("li");
+                item.textContent = text;
+                return item;
+            }));
+            confirming(true);
+            return false;
+        };
+        recap.querySelector(".digiboard-elementlibrary-recap-back").addEventListener("click", function () {
+            confirming(false);
+        });
+        assign.addEventListener("change", function () {
+            confirming(false);
+        });
+    }
     var proposals = assign.querySelector(".digiboard-elementlibrary-proposals");
     if (proposals) {
         proposals.addEventListener("click", function () {
@@ -812,7 +918,13 @@ print '<script>
             count();
         });
     }
-    assign.querySelector(".digiboard-risklibrary-assign-filter").addEventListener("input", function () {
+    var filter = assign.querySelector(".digiboard-risklibrary-assign-filter");
+    filter.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") {
+            event.preventDefault();
+        }
+    });
+    filter.addEventListener("input", function () {
         var term = this.value.trim().toLowerCase();
         assign.querySelectorAll("tbody tr[data-search]").forEach(function (row) {
             row.style.display = term === "" || row.dataset.search.indexOf(term) !== -1 ? "" : "none";
