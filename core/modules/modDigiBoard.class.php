@@ -259,7 +259,7 @@ class modDigiBoard extends DolibarrModules
             'langs'    => 'digiboard@digiboard',
             'position' => 10 + $r,
             'enabled'  => '$conf->digiboard->enabled && $conf->digiriskdolibarr->enabled',
-            'perms'    => '$user->rights->digiboard->read',
+            'perms'    => '$user->rights->digiboard->read && $user->rights->digiriskdolibarr->risk->read',
             'target'   => '',
             'user'     => 0,
         ];
@@ -322,7 +322,7 @@ class modDigiBoard extends DolibarrModules
             'langs'    => 'digiboard@digiboard',
             'position' => 1000 + $r,
             'enabled'  => '$conf->digiboard->enabled && $conf->digiriskdolibarr->enabled',
-            'perms'    => '$user->rights->digiboard->read',
+            'perms'    => '$user->rights->digiboard->read && $user->rights->digiriskdolibarr->risk->read',
             'target'   => '',
             'user'     => 0,
         ];
