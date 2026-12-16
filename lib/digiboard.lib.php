@@ -193,7 +193,8 @@ function digiboard_show_remote_instance_selector(array $instances, string $selec
  * and the names are read in one query; a Multicompany whose DAO answers otherwise falls back to getEntitiesList().
  *
  * @param  DoliDB             $db    Database handler
- * @param  bool               $login True: the entities the user reaches, as the entity selector lists them; false: all
+ * @param  bool               $login What getEntitiesList() of Multicompany takes; digiboard_readable_entities() then keeps
+ *                                   those the user reads
  * @return array<int, string>        Name of each active entity, by ID, in the order of Multicompany; empty without it
  */
 function digiboard_get_entities(DoliDB $db, bool $login = true): array
@@ -316,9 +317,35 @@ function digiboard_entities_with_right(DoliDB $db, User $user, array $entityIds,
     // The rights of the current entity are those of the session
     $current = (int) $conf->entity;
     $granted = array_diff($granted, [$current]);
+
+    // A group of all the entities has its rights in each of them: they count in those Multicompany opens to the user
+    if (!empty($granted)) {
+        dol_include_once('/multicompany/class/dao_multicompany.class.php');
+        $dao     = class_exists('DaoMulticompany') ? new DaoMulticompany($db) : null;
+        $granted = array_filter($granted, static fn (int $entityId): bool => $dao !== null && $dao->verifyRight($entityId, $userId) > 0);
+    }
+
     if (in_array($current, $entityIds, true) && $user->hasRight($module, $perms, $subperms)) {
         $granted[] = $current;
     }
 
     return array_values($granted);
+}
+
+/**
+ * Entities, among some, whose risks a user reads: every one for the super administrator, as in the entity selector,
+ * those of digiboard_entities_with_right() for the others, as in the shared risk library (#173)
+ *
+ * @param  DoliDB             $db       Database handler
+ * @param  User               $user     User
+ * @param  array<int, string> $entities Name of the entities to look at, by ID
+ * @return array<int, string>           Name of those the user reads, by ID, in the same order
+ */
+function digiboard_readable_entities(DoliDB $db, User $user, array $entities): array
+{
+    if (!empty($user->admin) && empty($user->entity)) {
+        return $entities;
+    }
+
+    return array_intersect_key($entities, array_flip(digiboard_entities_with_right($db, $user, array_keys($entities), 'digiriskdolibarr', 'risk', 'read')));
 }
