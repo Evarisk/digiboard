@@ -118,7 +118,7 @@ class DigiboardDashboard
      */
     public function getDigiRiskStatsList()
     {
-        global $db, $mc, $langs;
+        global $conf, $db, $langs, $mc, $user;
 
         $sharingEntities = $mc->sharings['digiriskstats'] ?? [];
         if (empty($sharingEntities)) {
@@ -130,11 +130,14 @@ class DigiboardDashboard
 
         // Every active entity, read without loading each one with its constants (#153)
         $entities                  = digiboard_get_entities($this->db, false);
-        $sharingEntitiesAndCurrent = array_unique(array_merge([1], $sharingEntities));
+        $sharingEntitiesAndCurrent = array_unique(array_merge([1, (int) $conf->entity], $sharingEntities));
         if (empty($entities) || empty($sharingEntitiesAndCurrent)) {
             $this->error = 'ErrorGetSharingEntitiesForModule2';
             return -1;
         }
+
+        // Among them, those whose risks the user reads, as in the simplified risk list (#173)
+        $entities = digiboard_readable_entities($this->db, $user, $entities);
 
         // Graph Title parameters
         $array['title'] = $langs->transnoentities('DigiRiskStatsList');

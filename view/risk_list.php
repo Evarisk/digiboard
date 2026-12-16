@@ -50,7 +50,7 @@ $openId = GETPOSTINT('open_id');
 if (in_array(GETPOST('action', 'aZ09'), ['openrisk', 'opentask'], true) && $openId > 0) {
     $openEntity = GETPOSTINT('open_entity');
     if ($openEntity > 0 && $openEntity != $conf->entity && isModEnabled('multicompany') && is_object($mc)) {
-        if ($mc->switchEntity($openEntity) <= 0) {
+        if (empty(digiboard_readable_entities($db, $user, [$openEntity => ''])) || $mc->switchEntity($openEntity) <= 0) {
             setEventMessages($langs->trans('NotEnoughPermissions'), null, 'errors');
             header('Location: ' . $_SERVER['PHP_SELF']);
             exit;
@@ -135,11 +135,15 @@ $getRiskLevel = function ($cotation) use ($cotationLevelMax) {
     return 'unacceptable';
 };
 
-// Retrieve accessible entities (establishments), those of the entity selector of Multicompany
+// Retrieve the entities (establishments) whose risks the user reads, as the shared risk library does (#173)
 $entities = digiboard_get_entities($db);
 if (empty($entities)) {
     $entityName = !empty($conf->global->MAIN_INFO_SOCIETE_NOM) ? $conf->global->MAIN_INFO_SOCIETE_NOM : (!empty($mysoc->name) ? $mysoc->name : 'Société');
     $entities[(int) $conf->entity] = $entityName;
+}
+$entities = digiboard_readable_entities($db, $user, $entities);
+if (empty($entities)) {
+    accessforbidden();
 }
 
 // Validate selected filter entity
